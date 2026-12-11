@@ -148,7 +148,7 @@ def main():
     rc, ops = run_stage("rf", tables)
     check(rc == 0, "rf rc == 0")
     rf_w = [o for o in ops if o[0] == 0x40 and o[1] == 0x840]
-    check(len(rf_w) == 92, "RF 92 entries via 0x840 (got %d)" % len(rf_w))
+    check(len(rf_w) == 95, "RF 95 entries via 0x840 (got %d)" % len(rf_w))
     check(all(((int.from_bytes(o[3], "little") >> 20) & 0xFF) <= 0xFF for o in rf_w),
           "RF 3-wire high byte is reg index")
 
