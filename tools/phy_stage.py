@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""8188E 分阶段 bring-up，每阶段后做健康检查（读 SYS_CFG）。
-   任一阶段 err=121 就说明该阶段写坏了，用 pnputil /restart-device 恢复。
+"""RTL8188EUS staged bring-up (Windows/WinUSB). ASCII only to avoid encoding issues.
 
-用法: phy_stage.py <stage> [tables_dir] [channel]
-      stage = probe | poweron | mac | bb | rf | channel | tx
+usage: phy_stage.py <stage> <tables_dir> [channel]
+stages: probe poweron queues mac bb rf channel rxset tx
+Every stage ends with a health read of SYS_CFG.
 """
 import struct
 import sys
@@ -21,77 +21,62 @@ BB_LSSI = 0x840
 RF_CHNLBW = 0x18
 
 
-def rd32(dev, reg):
-    raw, err = control(dev, 0xC0, reg, 4)
+def rd(dev, reg, n):
+    raw, err = control(dev, 0xC0, reg, n)
     if raw is None:
-        raise OSError("rd32 0x%04X err=%s" % (reg, err))
+        raise OSError("rd 0x%04X/%d err=%s" % (reg, n, err))
     return int.from_bytes(raw, "little")
 
 
-def wr32(dev, reg, val):
-    _, err = control(dev, 0x40, reg, 4, val.to_bytes(4, "little"))
+def wr(dev, reg, n, v):
+    _, err = control(dev, 0x40, reg, n, v.to_bytes(n, "little"))
     if err:
-        raise OSError("wr32 0x%04X err=%s" % (reg, err))
+        raise OSError("wr 0x%04X/%d err=%s" % (reg, n, err))
 
 
-def wr16(dev, reg, val):
-    _, err = control(dev, 0x40, reg, 2, val.to_bytes(2, "little"))
-    if err:
-        raise OSError("wr16 0x%04X err=%s" % (reg, err))
+def wrb(dev, reg, v):
+    _, err = control(dev, 0x40, reg, 1, bytes([v & 0xFF]))
+    return err
 
 
-def rd16(dev, reg):
-    raw, err = control(dev, 0xC0, reg, 2)
+def rdb(dev, reg):
+    raw, err = control(dev, 0xC0, reg, 1)
     if raw is None:
-        raise OSError("rd16 0x%04X err=%s" % (reg, err))
-    return int.from_bytes(raw, "little")
+        raise OSError("rdb 0x%04X err=%s" % (reg, err))
+    return raw[0]
 
 
 def health(dev, tag):
-    v = rd32(dev, REG_SYS_CFG)
-    m = rd32(dev, REG_MCUFWDL)
-    print("  [ok] %-8s SYS_CFG=0x%08X MCUFWDL=0x%08X" % (tag, v, m))
-    return v
+    v = rd(dev, REG_SYS_CFG, 4)
+    m = rd(dev, REG_MCUFWDL, 4)
+    print("  [ok] %-10s SYS_CFG=0x%08X MCUFWDL=0x%08X CR=0x%04X"
+          % (tag, v, m, rd(dev, REG_CR, 2)), flush=True)
 
 
-def replay(dev, path, kind, verbose=False):
+def replay(dev, path, kind):
     data = Path(path).read_bytes()
-    if kind == "pwrseq":
-        # 20 字节记录: base, offset, msk, value, cmd
-        n = len(data) // 20
-        applied = 0
-        for i in range(n):
+    if kind == "pwr":
+        for i in range(len(data) // 20):
             base, off, msk, val, cmd = struct.unpack_from("<5I", data, i * 20)
-            if cmd != 0x01:            # 只处理 PWR_CMD_WRITE
+            if cmd != 0x01:
                 continue
-            reg = (base + off) & 0xFFFFFFFF
-            cur = rd32(dev, reg)
-            wr32(dev, reg, (cur & ~msk) | (val & msk))
-            applied += 1
-        return applied
-
+            r = base + off
+            wr(dev, r, 4, (rd(dev, r, 4) & ~msk) | (val & msk))
+        return 0
     n = len(data) // 8
-    fails = []
+    fails = 0
     for i in range(n):
         a, v = struct.unpack_from("<2I", data, i * 8)
-        if verbose:
-            print("    [%3d/%d] %-3s 0x%03X <= 0x%08X" % (i + 1, n, kind, a, v), flush=True)
         try:
             if kind == "mac":
-                wr32(dev, a, v)
+                wr(dev, a, 4, v)
             elif kind == "bb":
-                wr32(dev, 0x800 + a, v)
+                wr(dev, 0x800 + a, 4, v)
             elif kind == "rf":
-                wr32(dev, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF))
-        except OSError as ex:
-            fails.append((a, v, str(ex)))
-            if verbose:
-                print("      !! 跳过: %s" % ex, flush=True)
-    if fails:
-        print("  [warn] %s 有 %d 条写入超时，已跳过:" % (kind, len(fails)), flush=True)
-        for a, v, e in fails[:10]:
-            print("        0x%03X <= 0x%08X  (%s)" % (a, v, e), flush=True)
-    return n - len(fails)
+                wr(dev, BB_LSSI, 4, ((a & 0xFF) << 20) | (v & 0xFFFFF))
+        except OSError:
+            fails += 1
+    return fails
 
 
 def main():
@@ -104,99 +89,120 @@ def main():
         print("[x] open failed err=%s" % err)
         return 2
 
-    health(dev, "before")
+    try:
+        health(dev, "before")
 
-    if stage == "probe":
-        print("  FUNC_EN=0x%04X" % rd16(dev, REG_SYS_FUNC_EN))
-        return 0
+        if stage == "probe":
+            print("  FUNC_EN=0x%04X RF_CTRL=0x%02X" % (rd(dev, REG_SYS_FUNC_EN, 2), rdb(dev, 0x001F)))
+            return 0
 
-    if stage == "poweron":
-        print("[stage] poweron  %d 条" % replay(dev, tdir / "poweron.bin", "pwrseq"))
-        health(dev, "poweron")
-        # rtl8188eu_InitPowerOn: REG_CR 清零后使能 DMA/WMAC/SCHEDULE/SEC/CALTMR
-        wr16(dev, 0x0100, 0x0000)
-        time.sleep(0.01)
-        # 厂商：先写 0，再写绝对位掩码（读回值在此状态下不可靠，不能做 read-modify-write）
-        wr16(dev, 0x0100, 0x033F)
-        time.sleep(0.01)
-        print("  REG_CR=0x%04X" % rd16(dev, 0x0100))
-        health(dev, "reg_cr")
+        if stage == "poweron":
+            print("[stage] poweron %d entries" % replay(dev, tdir / "poweron.bin", "pwr"))
+            wr(dev, REG_CR, 2, 0x0000)
+            time.sleep(0.01)
+            wr(dev, REG_CR, 2, 0x033F)
+            time.sleep(0.01)
+            print("  REG_CR=0x%04X" % rd(dev, REG_CR, 2))
+            health(dev, "poweron")
 
-    elif stage == "mac":
-        pass
+        elif stage == "queues":
+            wr(dev, 0x0214, 2, 0x0000)
+            wr(dev, 0x0214, 2, 0x000D)
+            wr(dev, 0x0200, 4, 0x808E000D)
+            for r in (0x0424, 0x0425, 0x045D, 0x0114):
+                wrb(dev, r, 0xAA)
+            wrb(dev, 0x0209, 0xAA)
+            wr(dev, 0x0116, 2, 0x23FF)
+            wrb(dev, 0x0104, 0x00)
+            wr(dev, 0x010C, 2, (rd(dev, 0x010C, 2) & 7) | 0xFFF0)
+            print("  TRXDMA_CTRL=0x%04X" % rd(dev, 0x010C, 2))
+            health(dev, "queues")
 
-    elif stage == "queues":
-        # 对齐 _InitQueueReservedPage / _InitTxBufferBoundary / _InitPageBoundary
-        wr16(dev, 0x0214, 0x0000)          # REG_RQPN_NPQ
-        wr16(dev, 0x0214, 0x000D)
-        wr32(dev, 0x0200, 0x808E000D)      # REG_RQPN
-        for reg in (0x0424, 0x0425, 0x045D, 0x0114):
-            _, e = control(dev, 0x40, reg, 1, bytes([0xAA]))   # TX_PAGE_BOUNDARY_88E
-            if e:
-                print("  [warn] bndy 0x%03X err=%s" % (reg, e))
-        _, e = control(dev, 0x40, 0x0209, 1, bytes([0xAA]))    # REG_TDECTRL+1
-        wr16(dev, 0x0116, 0x23FF)          # REG_TRXFF_BNDY+2 = MAX_RX_DMA_BUFFER_SIZE_88E-1
-        _, e = control(dev, 0x40, 0x0104, 1, bytes([0x00]))    # REG_PBP = 128/128
-        # _InitQueuePriority：单 bulk-out EP，六个队列全部映射 QUEUE_HIGH(3)
-        t = rd16(dev, 0x010C)
-        wr16(dev, 0x010C, (t & 0x0007) | 0xFFF0)               # REG_TRXDMA_CTRL
-        # REG_CR：NETTYPE = NT_LINK_AP
-        cr = rd32(dev, REG_CR)
-        wr32(dev, REG_CR, (cr & ~0x00030000) | 0x00010000)
-        wr16(dev, REG_TXPAUSE, 0x0000)                          # 打开 TX
-        print("  queues/page/boundary + TRXDMA_CTRL=0x%04X 已写入" % rd16(dev, 0x010C))
-        health(dev, "queues")
+        elif stage == "mac":
+            f = replay(dev, tdir / "mac_reg.bin", "mac")
+            print("  mac table: %d failed" % f)
+            health(dev, "mac")
 
-    elif stage == "mac":
-        print("[stage] mac      逐条写入 90 条", flush=True)
-        print("[stage] mac      %d 条" % replay(dev, tdir / "mac_reg.bin", "mac", verbose=True))
-        health(dev, "mac")
+        elif stage == "bb":
+            fe = rd(dev, REG_SYS_FUNC_EN, 2)
+            wr(dev, REG_SYS_FUNC_EN, 2, fe | (1 << 13) | 0x0003)
+            time.sleep(0.01)
+            wrb(dev, 0x001F, 0x07)          # RF_EN|RF_RSTB|RF_SDMRSTB
+            wrb(dev, 0x0002, 0x0F)          # USBA|USBD|BB_GLB_RSTn|BBRSTB
+            time.sleep(0.01)
+            print("  FUNC_EN=0x%04X RF_CTRL=0x%02X"
+                  % (rd(dev, REG_SYS_FUNC_EN, 2), rdb(dev, 0x001F)))
+            health(dev, "bb_on")
+            f1 = replay(dev, tdir / "bb_phy.bin", "bb")
+            f2 = replay(dev, tdir / "bb_agc.bin", "bb")
+            print("  bb tables: phy %d / agc %d failed" % (f1, f2))
+            health(dev, "bb")
 
-    elif stage == "bb":
-        fe = rd16(dev, REG_SYS_FUNC_EN)
-        print("  FUNC_EN=0x%04X -> 置 BIT0|BIT1" % fe)
-        wr16(dev, REG_SYS_FUNC_EN, fe | 0x0003)
-        time.sleep(0.01)
-        health(dev, "funcen")
-        print("[stage] bb_phy   %d 条" % replay(dev, tdir / "bb_phy.bin", "bb"))
-        health(dev, "bb_phy")
-        print("[stage] bb_agc   %d 条" % replay(dev, tdir / "bb_agc.bin", "bb"))
-        health(dev, "bb_agc")
+        elif stage == "rf":
+            f = replay(dev, tdir / "rf_radioa.bin", "rf")
+            print("  rf table: %d failed" % f)
+            health(dev, "rf")
 
-    elif stage == "rf":
-        print("[stage] rf       %d 条" % replay(dev, tdir / "rf_radioa.bin", "rf"))
-        health(dev, "rf")
+        elif stage == "channel":
+            wr(dev, BB_LSSI, 4, ((RF_CHNLBW & 0xFF) << 20) | (ch & 0xFFF))
+            time.sleep(0.01)
+            print("  RF_CHNLBW=%d" % ch)
+            health(dev, "channel")
 
-    elif stage == "channel":
-        wr32(dev, BB_LSSI, ((RF_CHNLBW & 0xFF) << 20) | (ch & 0xFFF))
-        time.sleep(0.01)
-        print("  RF_CHNLBW=%d" % ch)
-        health(dev, "channel")
+        elif stage == "rxset":
+            wr(dev, 0x0610, 4, 0x87654321)                  # REG_MACID
+            wr(dev, 0x0700, 4, 0x87654321)
+            wrb(dev, 0x0420, rdb(dev, 0x0420) | 0x80)       # EN_AMPDU_RTY_NEW
+            wrb(dev, 0x0640, 0x40)                          # REG_ACKTO
+            wr(dev, 0x00B4, 4, 0xFFFFFFFF)                  # HISR w1c
+            wr(dev, 0x00B0, 4, 0x00000000)                  # HIMR off (polling)
+            wr(dev, 0x00B8, 4, 0x00000000)
+            wrb(dev, 0xFE55, rdb(dev, 0xFE55) | 0x10)       # INT_BULK_SEL
+            wrb(dev, 0x01CC, 0x0F)                          # REG_HMETFR
+            wr(dev, REG_CR, 2, 0x033F)
+            wr(dev, REG_TXPAUSE, 2, 0x0000)
+            wr(dev, 0x06A0, 2, 0xFFFF)
+            wr(dev, 0x06A2, 2, 0xFFFF)
+            wr(dev, 0x06A4, 2, 0xFFFF)
+            wr(dev, 0x0608, 4, 0x0000FFFF)                  # RCR accept all
+            print("  MACID/ACKTO/HISR/HMETFR/RCR done")
+            health(dev, "rxset")
 
-    elif stage == "tx":
-        wr16(dev, REG_TXPAUSE, 0x0000)
-        health(dev, "txpause0")
-        frame = bytearray()
-        frame += b"\x80\x00\x00\x00" + b"\xff" * 6 + bytes.fromhex("021122334455") * 2 + b"\x00\x00"
-        frame += b"\x00" * 8 + struct.pack("<HH", 100, 0x0431)
-        ssid = b"WifiIn-Test"
-        frame += bytes([0, len(ssid)]) + ssid + bytes([1, 1, ch])
-        rates = bytes([0x82, 0x84, 0x8B, 0x96])
-        frame += bytes([1, len(rates)]) + rates
-        desc = bytearray(32)
-        struct.pack_into("<I", desc, 0,
-                         (1 << 31) | (1 << 30) | (1 << 29) | (32 << 16) | len(frame))
-        struct.pack_into("<I", desc, 4, 0x05 << 8)   # QSEL_SHT=8, mgmt queue
-        payload = bytes(desc) + bytes(frame)
-        for _ in range(20):
-            sent, e = bulk_out(dev, payload)
-            if sent is None:
-                print("[tx] bulk err=%s" % e)
-                return 3
-            time.sleep(0.1)
-        print("[tx] 20 帧已提交")
-        health(dev, "tx")
+        elif stage == "tx":
+            wr(dev, REG_TXPAUSE, 2, 0x0000)
+            bssid = bytes.fromhex("021122334455")
+            f = bytearray(b"\x80\x00\x00\x00" + b"\xff" * 6 + bssid + bssid + b"\x00\x00")
+            f += b"\x00" * 8 + struct.pack("<HH", 100, 0x0431)
+            s = b"WifiIn-Test"
+            f += bytes([0, len(s)]) + s + bytes([1, 1, ch])
+            r = bytes([0x82, 0x84, 0x8B, 0x96])
+            f += bytes([1, len(r)]) + r
+            dsc = bytearray(32)
+            struct.pack_into("<I", dsc, 0, (1 << 31) | (1 << 30) | (1 << 29) | (32 << 16) | len(f))
+            struct.pack_into("<I", dsc, 4, 0x12 << 8)        # QSLT_MGNT
+            struct.pack_into("<I", dsc, 12, 8 << 28)
+            struct.pack_into("<I", dsc, 16, struct.unpack_from("<I", dsc, 16)[0] | 0x180)
+            cs = 0
+            for i in range(16):
+                cs ^= struct.unpack_from("<H", dsc, i * 2)[0]
+            struct.pack_into("<I", dsc, 28, cs & 0xFFFF)
+            raw = bytes(dsc) + bytes(f)
+            ok = 0
+            for i in range(10):
+                n, e = bulk_out(dev, raw)
+                if n is None:
+                    print("  frame %d failed err=%s" % (i + 1, e))
+                    break
+                ok += 1
+            print("  sent %d/10 frames" % ok)
+            health(dev, "tx")
 
+        else:
+            print("[x] unknown stage %s" % stage)
+            return 1
+    except OSError as ex:
+        print("[x] aborted: %s" % ex)
+        return 3
     return 0
 
 
