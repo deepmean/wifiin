@@ -209,6 +209,23 @@ def main():
             print("  LLT init: %s" % ("ok" if rc == 0 else "FAILED"))
             health(dev, "llt")
 
+        elif stage == "tail":
+            # _InitRDGSetting
+            wrb(dev, 0x0524, 0xFF)              # REG_RD_CTRL
+            wr(dev, 0x0544, 2, 0x0200)          # REG_RD_NAV_NXT
+            wrb(dev, 0x0463, 0x05)              # REG_RD_RESP_PKT_TH
+            # _InitAntenna_Selection (AntDivCfg != 0 path)
+            wr(dev, 0x004C, 4, rd(dev, 0x004C, 4) | (1 << 23))   # REG_LEDCFG0
+            wr(dev, 0x0878, 4, rd(dev, 0x0878, 4) | (1 << 13))   # rFPGA0_XAB_RFParameter
+            # usb_AggSettingTxUpdate beacon block (AP mode)
+            wr(dev, 0x0550, 2, 0x1010)          # REG_BCN_CTRL
+            wr(dev, 0x0540, 2, 0x6404)          # REG_TBTT_PROHIBIT
+            wrb(dev, 0x0558, 0x05)              # REG_DRVERLYINT
+            wrb(dev, 0x0559, 0x02)              # REG_BCNDMATIM
+            wr(dev, 0x0510, 2, 0x660F)          # REG_BCNTCFG
+            print("  tail: RDG + antenna + BCN regs written")
+            health(dev, "tail")
+
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             bssid = bytes.fromhex("021122334455")

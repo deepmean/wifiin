@@ -147,6 +147,14 @@ def read32(dev, reg):
     return struct.unpack("<I", raw)[0], 0
 
 
+def reset_pipe(dev, ep):
+    """CLEAR_FEATURE(ENDPOINT_HALT) 等价：WinUsb_ResetPipe + AbortPipe"""
+    h, wu = dev
+    winusb.WinUsb_AbortPipe(wu, ep)
+    ok = winusb.WinUsb_ResetPipe(wu, ep)
+    return 0 if ok else ctypes.get_last_error()
+
+
 def bulk_out(dev, data, ep=0x02, timeout_ms=2000):
     """bulk 写：句柄是 OVERLAPPED 打开的，必须传 OVERLAPPED，否则会无界阻塞"""
     h, wu = dev
