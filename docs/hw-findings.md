@@ -68,3 +68,24 @@ poweron (8 条 masked write)
   ```
 - 已将上述全链路移植进 C：`wifiin bringup <tables> <fw> <ch>` / `wifiin tx <ch>`，
   云端 x64+ARM64 编译通过。
+
+## 7. 致命地址 bug（第 6 轮，已修）
+
+`bb_phy.bin` / `bb_agc.bin` 里的地址**本身就是 BB 寄存器地址**（0x800–0xF4C），
+而早期实现按 `0x800 + addr` 写入 —— 结果是 319 条 BB 初始化全部落到
+`0x1000`–`0x174C`，**正好是固件下载区（FW_START=0x1000）**，等于反复破坏刚下载的固件。
+
+这解释了此前所有异常现象：TX 只接受 2–3 帧、RX 收不到任何帧、扫描不到信标。
+
+修复：BB 表直接写 `addr`。`phy_stage.py` / `phy8188e.c` / `mp_run.py` /
+`tx_probe.py` / `phy_init.py` / `gen_hwimg.py` 全部更正。
+
+## 8. 20MHz 信道配置（第 6 轮，已补）
+
+`PHY_SwChnl8188E` 在 20MHz 下还要：
+```
+REG_BWOPMODE(0x0603) |= BIT2 (BW_OPMODE_20MHZ)
+BB 0x800 (rFPGA0_RFMOD) bit0 = 0     # bRFMOD
+BB 0x900 (rFPGA1_RFMOD) bit0 = 0
+RF 0x18 (RF_CHNLBW) = channel
+```
