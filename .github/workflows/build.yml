@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -17,39 +17,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build libusb + wifiin (${{ matrix.arch }})
+      - name: Configure (native WinUSB, no third-party deps)
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri 'https://codeload.github.com/libusb/libusb/zip/refs/tags/v1.0.27' -OutFile libusb.zip
-          Expand-Archive libusb.zip -DestinationPath deps -Force
+          cmake -S . -B build -A ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "configure failed" }
 
-          $src = Get-ChildItem deps -Directory |
-                 Where-Object { Test-Path (Join-Path $_.FullName 'CMakeLists.txt') } |
-                 Select-Object -First 1
-          if (-not $src) {
-            Get-ChildItem deps -Recurse -Depth 2 | Select-Object FullName
-            throw "libusb source not extracted"
-          }
-          Write-Host "libusb source: $($src.FullName)"
-
-          cmake -S $src.FullName -B deps/libusb-build -A ${{ matrix.arch }} `
-            -DLIBUSB_BUILD_EXAMPLES=OFF -DLIBUSB_BUILD_TESTS=OFF
-          if ($LASTEXITCODE -ne 0) { throw "libusb configure failed" }
-          cmake --build deps/libusb-build --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { throw "libusb build failed" }
-
-          cmake -S . -B build -A ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release `
-            -DWIFIIN_BUNDLED_LIBUSB=ON -DLIBUSB_SRC="$($src.FullName)"
-          if ($LASTEXITCODE -ne 0) { throw "wifiin configure failed" }
+      - name: Build
+        shell: pwsh
+        run: |
           cmake --build build --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { throw "wifiin build failed" }
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
       - name: Locate binaries
         shell: pwsh
         run: |
           Get-ChildItem -Recurse build -File |
-            Where-Object { $_.Name -in @('wifiin.exe','usb-1.0.dll','libusb-1.0.dll') } |
+            Where-Object { $_.Name -eq 'wifiin.exe' } |
             Select-Object FullName,Length | Format-Table -AutoSize
 
       - name: Package
@@ -58,10 +42,11 @@ jobs:
           $dst = "dist/${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path $dst | Out-Null
           Get-ChildItem -Recurse build -File |
-            Where-Object { $_.Name -in @('wifiin.exe','usb-1.0.dll','libusb-1.0.dll') } |
+            Where-Object { $_.Name -eq 'wifiin.exe' } |
             ForEach-Object { Copy-Item $_.FullName $dst -Force }
           Copy-Item driver/wifiin-winusb.inf $dst -Force
           Copy-Item driver/install.ps1 $dst -Force
+          Copy-Item tables/poweron.bin $dst -Force -ErrorAction SilentlyContinue
           Get-ChildItem $dst | Select-Object Name,Length | Format-Table -AutoSize
           Compress-Archive -Path "$dst/*" -DestinationPath "wifiin-${{ matrix.arch }}.zip" -Force
 

@@ -1,45 +1,88 @@
 #include "rtl8188.h"
-#include <libusb.h>
+
+#include <windows.h>
+#include <winusb.h>
+#include <setupapi.h>
+#include <initguid.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+
+/* INF 里 DeviceInterfaceGUIDs 注册的接口 GUID = Net 类 GUID */
+DEFINE_GUID(GUID_DEVINTERFACE_WIFIIN,
+            0x4d36e972, 0xe325, 0x11ce,
+            0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18);
 
 struct rtl_dev {
-    libusb_context       *ctx;
-    libusb_device_handle *h;
+    HANDLE  file;
+    WINUSB_INTERFACE_HANDLE wu;
+    int     last_error;
 };
 
-static int venqt(rtl_dev *d, uint8_t reqtype, uint16_t value, uint16_t index,
-                 uint8_t *data, uint16_t len)
+static void set_err(rtl_dev *d, const char *what, DWORD e)
 {
-    int r = libusb_control_transfer(d->h, reqtype, VENQT_REQ, value, index,
-                                    data, len, 1000);
-    if (r < 0) {
-        fprintf(stderr, "[usb] control transfer failed: %s\n", libusb_error_name(r));
-        return -1;
+    d->last_error = (int)e;
+    fprintf(stderr, "[usb] %s failed, GetLastError=%lu\n", what, (unsigned long)e);
+}
+
+static char *find_device_path(void)
+{
+    HDEVINFO info = SetupDiGetClassDevsA(&GUID_DEVINTERFACE_WIFIIN, NULL, NULL,
+                                         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (info == INVALID_HANDLE_VALUE) return NULL;
+
+    SP_DEVICE_INTERFACE_DATA did;
+    did.cbSize = sizeof(did);
+    char *found = NULL;
+
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(info, NULL, &GUID_DEVINTERFACE_WIFIIN, i, &did); i++) {
+        DWORD needed = 0;
+        SetupDiGetDeviceInterfaceDetailA(info, &did, NULL, 0, &needed, NULL);
+        if (!needed) continue;
+
+        PSP_DEVICE_INTERFACE_DETAIL_DATA_A detail = (PSP_DEVICE_INTERFACE_DETAIL_DATA_A)malloc(needed);
+        if (!detail) break;
+        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A);
+        if (SetupDiGetDeviceInterfaceDetailA(info, &did, detail, needed, NULL, NULL)) {
+            size_t n = strlen(detail->DevicePath) + 1;
+            found = (char *)malloc(n);
+            if (found) memcpy(found, detail->DevicePath, n);
+        }
+        free(detail);
+        if (found) break;
     }
-    return 0;
+    SetupDiDestroyDeviceInfoList(info);
+    return found;
 }
 
 rtl_dev *rtl_open(void)
 {
-    rtl_dev *d = calloc(1, sizeof(*d));
-    if (!d) return NULL;
-    if (libusb_init(&d->ctx) != 0) { free(d); return NULL; }
-
-    d->h = libusb_open_device_with_vid_pid(d->ctx, RTL_VID, RTL_PID_8188EUS);
-    if (!d->h) {
+    char *path = find_device_path();
+    if (!path) {
         fprintf(stderr,
-            "[usb] 0bda:8179 not found or not bound to WinUSB.\n"
-            "      先按 driver/install.ps1 绑定 WinUSB 再运行。\n");
-        libusb_exit(d->ctx); free(d); return NULL;
+            "[usb] 找不到 0bda:8179 的 WinUSB 接口。\n"
+            "      先跑 driver/install.ps1 绑定 WinUSB，并确认设备 Status=OK。\n");
+        return NULL;
     }
 
-    libusb_set_auto_detach_kernel_driver(d->h, 1);
-    int r = libusb_claim_interface(d->h, 0);
-    if (r < 0) {
-        fprintf(stderr, "[usb] claim interface 0 failed: %s\n", libusb_error_name(r));
-        libusb_close(d->h); libusb_exit(d->ctx); free(d); return NULL;
+    rtl_dev *d = (rtl_dev *)calloc(1, sizeof(*d));
+    if (!d) { free(path); return NULL; }
+
+    d->file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
+    if (d->file == INVALID_HANDLE_VALUE) {
+        set_err(d, "CreateFile", GetLastError());
+        free(path); free(d); return NULL;
+    }
+    printf("[usb] device: %s\n", path);
+    free(path);
+
+    if (!WinUsb_Initialize(d->file, &d->wu)) {
+        set_err(d, "WinUsb_Initialize", GetLastError());
+        CloseHandle(d->file); free(d); return NULL;
     }
     return d;
 }
@@ -47,17 +90,32 @@ rtl_dev *rtl_open(void)
 void rtl_close(rtl_dev *d)
 {
     if (!d) return;
-    libusb_release_interface(d->h, 0);
-    libusb_close(d->h);
-    libusb_exit(d->ctx);
+    WinUsb_Free(d->wu);
+    CloseHandle(d->file);
     free(d);
+}
+
+static int venqt(rtl_dev *d, uint8_t reqtype, uint16_t value, uint16_t index,
+                 uint8_t *data, uint16_t len)
+{
+    WINUSB_SETUP_PACKET pkt;
+    pkt.RequestType = reqtype;
+    pkt.Request     = VENQT_REQ;
+    pkt.Value       = value;
+    pkt.Index       = index;
+    pkt.Length      = len;
+
+    ULONG transferred = 0;
+    if (!WinUsb_ControlTransfer(d->wu, pkt, data, len, &transferred, NULL)) {
+        set_err(d, "WinUsb_ControlTransfer", GetLastError());
+        return -1;
+    }
+    return 0;
 }
 
 int rtl_read8(rtl_dev *d, uint32_t reg, uint8_t *v)
 {
-    uint8_t b = 0;
-    if (venqt(d, VENQT_READ, (uint16_t)reg, 0, &b, 1)) return -1;
-    *v = b; return 0;
+    return venqt(d, VENQT_READ, (uint16_t)reg, 0, v, 1);
 }
 
 int rtl_write8(rtl_dev *d, uint32_t reg, uint8_t v)
@@ -67,9 +125,7 @@ int rtl_write8(rtl_dev *d, uint32_t reg, uint8_t v)
 
 int rtl_read16(rtl_dev *d, uint32_t reg, uint16_t *v)
 {
-    uint16_t s = 0;
-    if (venqt(d, VENQT_READ, (uint16_t)reg, 0, (uint8_t *)&s, 2)) return -1;
-    *v = s; return 0;
+    return venqt(d, VENQT_READ, (uint16_t)reg, 0, (uint8_t *)v, 2);
 }
 
 int rtl_write16(rtl_dev *d, uint32_t reg, uint16_t v)
@@ -79,9 +135,7 @@ int rtl_write16(rtl_dev *d, uint32_t reg, uint16_t v)
 
 int rtl_read32(rtl_dev *d, uint32_t reg, uint32_t *v)
 {
-    uint32_t w = 0;
-    if (venqt(d, VENQT_READ, (uint16_t)reg, 0, (uint8_t *)&w, 4)) return -1;
-    *v = w; return 0;
+    return venqt(d, VENQT_READ, (uint16_t)reg, 0, (uint8_t *)v, 4);
 }
 
 int rtl_write32(rtl_dev *d, uint32_t reg, uint32_t v)
@@ -89,7 +143,6 @@ int rtl_write32(rtl_dev *d, uint32_t reg, uint32_t v)
     return venqt(d, VENQT_WRITE, (uint16_t)reg, 0, (uint8_t *)&v, 4);
 }
 
-/* Realtek uses a single bulk vendor write for contiguous FW blocks. */
 int rtl_writeN(rtl_dev *d, uint32_t reg, const void *buf, uint16_t len)
 {
     return venqt(d, VENQT_WRITE, (uint16_t)reg, 0, (uint8_t *)buf, len);
@@ -97,26 +150,41 @@ int rtl_writeN(rtl_dev *d, uint32_t reg, const void *buf, uint16_t len)
 
 int rtl_bulk_out(rtl_dev *d, const void *buf, int len, int timeout_ms)
 {
-    int sent = 0;
-    int r = libusb_bulk_transfer(d->h, EP_BULK_OUT, (uint8_t *)buf, len,
-                                 &sent, timeout_ms);
-    if (r < 0) {
-        fprintf(stderr, "[usb] bulk OUT failed: %s (%d)\n", libusb_error_name(r), r);
+    ULONG sent = 0;
+    (void)timeout_ms;
+    if (!WinUsb_WritePipe(d->wu, EP_BULK_OUT, (PUCHAR)buf, (ULONG)len, &sent, NULL)) {
+        set_err(d, "WinUsb_WritePipe", GetLastError());
         return -1;
     }
-    return sent;
+    return (int)sent;
 }
 
 int rtl_bulk_in(rtl_dev *d, void *buf, int len, int timeout_ms)
 {
-    int got = 0;
-    int r = libusb_bulk_transfer(d->h, EP_BULK_IN, (uint8_t *)buf, len,
-                                 &got, timeout_ms);
-    if (r == LIBUSB_ERROR_TIMEOUT) return 0;
-    if (r < 0) {
-        fprintf(stderr, "[usb] bulk IN failed: %s (%d)\n", libusb_error_name(r), r);
-        return -1;
-    }
-    return got;
-}
+    OVERLAPPED ov = {0};
+    ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent) return -1;
 
+    ULONG got = 0;
+    if (!WinUsb_ReadPipe(d->wu, EP_BULK_IN, (PUCHAR)buf, (ULONG)len, &got, &ov)) {
+        DWORD e = GetLastError();
+        if (e != ERROR_IO_PENDING) {
+            set_err(d, "WinUsb_ReadPipe", e);
+            CloseHandle(ov.hEvent);
+            return -1;
+        }
+        if (WaitForSingleObject(ov.hEvent, (DWORD)timeout_ms) != WAIT_OBJECT_0) {
+            CancelIoEx(d->file, &ov);
+            WaitForSingleObject(ov.hEvent, 100);
+            CloseHandle(ov.hEvent);
+            return 0;                      /* timeout = no data */
+        }
+        if (!GetOverlappedResult(d->file, &ov, &got, FALSE)) {
+            set_err(d, "GetOverlappedResult", GetLastError());
+            CloseHandle(ov.hEvent);
+            return -1;
+        }
+    }
+    CloseHandle(ov.hEvent);
+    return (int)got;
+}
