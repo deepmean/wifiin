@@ -7,7 +7,9 @@ from winusb_probe import open_device, control, DEVICE_PATH
 
 REG_MCUFWDL = 0x0080
 FW_START = 0x1000
-CHKSUM_BIT = 1 << 6
+CHKSUM_BIT = 1 << 2          # FWDL_ChkSum_rpt = BIT(2)，不是 BIT(6)
+RAM_DL_SEL = 1 << 7          # BIT(7)
+FW_HEADER = 32               # 镜像前 32 字节是厂商头，必须跳过
 BLOCK = 196
 
 
@@ -45,8 +47,10 @@ def main():
     if len(sys.argv) < 2:
         print("usage: fw_download.py <rtl8188eufw.bin>")
         return 1
-    img = open(sys.argv[1], "rb").read()
-    print("[fw] image %d bytes" % len(img))
+    raw = open(sys.argv[1], "rb").read()
+    print("[fw] image %d bytes, header=%s" % (len(raw), raw[:8].hex()))
+    img = raw[FW_HEADER:]
+    print("[fw] payload %d bytes (stripped %d-byte header)" % (len(img), FW_HEADER))
 
     dev, err = open_device(DEVICE_PATH)
     if dev is None:
@@ -56,7 +60,7 @@ def main():
     print("[fw] before: MCUFWDL=0x%08X" % rd(dev, REG_MCUFWDL, 4))
 
     mcu = rd(dev, REG_MCUFWDL, 1)
-    if mcu & 0x80:
+    if mcu & RAM_DL_SEL:
         wr(dev, REG_MCUFWDL, 1, 0x00)
     wr(dev, REG_MCUFWDL, 1, rd(dev, REG_MCUFWDL, 1) | CHKSUM_BIT)
 
