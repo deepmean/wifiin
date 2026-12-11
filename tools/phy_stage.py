@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """RTL8188EUS staged bring-up (Windows/WinUSB). ASCII only.
 
 usage: phy_stage.py <stage> <tables_dir> [channel]
@@ -130,7 +130,7 @@ def main():
             print("[stage] poweron %d entries" % replay(dev, tdir / "poweron.bin", "pwrseq"))
             wr(dev, REG_CR, 2, 0x0000)
             time.sleep(0.01)
-            wr(dev, REG_CR, 2, 0x033F)
+            wr(dev, REG_CR, 2, 0x063F)
             time.sleep(0.01)
             print("  REG_CR=0x%04X" % rd(dev, REG_CR, 2))
             health(dev, "poweron")
@@ -195,7 +195,7 @@ def main():
             wr(dev, 0x00B8, 4, 0x00000000)
             wrb(dev, 0xFE55, rdb(dev, 0xFE55) | 0x10)
             wrb(dev, 0x01CC, 0x0F)
-            wr(dev, REG_CR, 2, 0x033F)
+            wr(dev, REG_CR, 2, 0x063F)
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             wr(dev, 0x06A0, 2, 0xFFFF)
             wr(dev, 0x06A2, 2, 0xFFFF)
