@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """
-MP 模式（不下载固件）单进程 bring-up + 单帧 TX + TX 报告读取。
-每个阶段后做健康检查，卡在哪一步一目了然。
-
+MP 模式（不下载固件）单进程 bring-up + 单帧 TX + TX 报告读取�?每个阶段后做健康检查，卡在哪一步一目了然�?
 用法: mp_run.py [qsel]
 """
 import struct
@@ -61,7 +59,7 @@ def replay(dev, name, kind):
             if kind == "mac":
                 wr(dev, a, 4, v)
             elif kind == "bb":
-                wr(dev, 0x800 + a, 4, v)
+                wr(dev, a, 4, v)
             elif kind == "rf":
                 wr(dev, BB_LSSI, 4, ((a & 0xFF) << 20) | (v & 0xFFFFF))
         except OSError:
@@ -114,7 +112,7 @@ def main():
         health(dev, "queues")
 
         f1 = replay(dev, "mac_reg.bin", "mac")
-        print("  mac 表: %d 条失败" % f1, flush=True)
+        print("  mac �? %d 条失�? % f1, flush=True)
         health(dev, "mac")
 
         fe = rd(dev, REG_SYS_FUNC_EN, 2)
@@ -123,11 +121,11 @@ def main():
 
         f2 = replay(dev, "bb_phy.bin", "bb")
         f3 = replay(dev, "bb_agc.bin", "bb")
-        print("  bb 表: phy %d / agc %d 失败" % (f2, f3), flush=True)
+        print("  bb �? phy %d / agc %d 失败" % (f2, f3), flush=True)
         health(dev, "bb")
 
         f4 = replay(dev, "rf_radioa.bin", "rf")
-        print("  rf 表: %d 条失败" % f4, flush=True)
+        print("  rf �? %d 条失�? % f4, flush=True)
         wr(dev, BB_LSSI, 4, ((RF_CHNLBW & 0xFF) << 20) | 1)
         health(dev, "rf+ch1")
 
@@ -136,7 +134,7 @@ def main():
 
         f = build_beacon(1)
         pkt = build_desc(len(f), qsel) + f
-        print("[tx] 发送 1 帧, qsel=0x%02X, len=%d" % (qsel, len(f)), flush=True)
+        print("[tx] 发�?1 �? qsel=0x%02X, len=%d" % (qsel, len(f)), flush=True)
         n, e = bulk_out(dev, pkt)
         print("     bulk_out -> %s err=%s" % (n, e), flush=True)
 
@@ -145,11 +143,11 @@ def main():
         for i in range(6):
             data, ce = bulk_in(dev, 512, 0x83, 500)
             if data is None:
-                print("     #%d 无数据 err=%s" % (i + 1, ce), flush=True)
+                print("     #%d 无数�?err=%s" % (i + 1, ce), flush=True)
                 continue
             got += 1
             print("     #%d %d 字节: %s" % (i + 1, len(data), data[:32].hex()), flush=True)
-        print("[tx] 收到 %d 个 C2H 包" % got, flush=True)
+        print("[tx] 收到 %d �?C2H �? % got, flush=True)
         health(dev, "after_tx")
     except OSError as ex:
         print("[x] 中断: %s" % ex, flush=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""一次完整初始化 + 用指定 QSEL 发 N 帧，返回成功帧数。"""
+"""一次完整初始化 + 用指�?QSEL �?N 帧，返回成功帧数�?""
 import struct
 import sys
 import time
@@ -47,7 +47,7 @@ def replay(dev, path, kind):
             if kind == "mac":
                 wr(dev, a, 4, v)
             elif kind == "bb":
-                wr(dev, 0x800 + a, 4, v)
+                wr(dev, a, 4, v)
             elif kind == "rf":
                 wr(dev, BB_LSSI, 4, ((a & 0xFF) << 20) | (v & 0xFFFFF))
         except OSError:
@@ -133,10 +133,10 @@ def main():
     for i in range(n_frames):
         n, e = bulk_out(dev, pkt)
         if n is None:
-            print("QSEL=0x%02X 送出 %d/%d 帧 (err=%s)" % (qsel, ok, n_frames, e))
+            print("QSEL=0x%02X 送出 %d/%d �?(err=%s)" % (qsel, ok, n_frames, e))
             return 0
         ok += 1
-    print("QSEL=0x%02X 送出 %d/%d 帧  (全部成功)" % (qsel, ok, n_frames))
+    print("QSEL=0x%02X 送出 %d/%d �? (全部成功)" % (qsel, ok, n_frames))
     return 0
 
 

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """
-8188E 原生 bring-up：MAC/BB/AGC/RF 表回放 + 信道 + TX 使能 + 发信标。
-用内部网卡扫描自检（同一台机器就能验证是否真的辐射）。
-
+8188E 原生 bring-up：MAC/BB/AGC/RF 表回�?+ 信道 + TX 使能 + 发信标�?用内部网卡扫描自检（同一台机器就能验证是否真的辐射）�?
 用法: phy_init.py <tables_dir> [channel]
 """
 import struct
@@ -43,11 +41,11 @@ def rd8(dev, reg):
 
 
 def set_bb(dev, addr, val):
-    wr32(dev, 0x800 + addr, val)
+    wr32(dev, addr, val)
 
 
 def set_rf(dev, reg, val):
-    """8188E LSSI: 地址进 [27:20], 数据 20-bit"""
+    """8188E LSSI: 地址�?[27:20], 数据 20-bit"""
     wr32(dev, BB_LSSI, ((reg & 0xFF) << 20) | (val & 0xFFFFF))
 
 
@@ -114,13 +112,12 @@ def main():
     # TX 使能
     wr16(dev, REG_TXPAUSE, 0x0000)
     cr = rd32(dev, REG_CR)
-    wr32(dev, REG_CR, cr | 0x00000001 | 0x00000002)   # NETYPE? 先开启
-    print("[phy] after : CR=0x%08X TXPAUSE=0x%04X" % (rd32(dev, REG_CR), rd32(dev, REG_TXPAUSE) & 0xFFFF))
+    wr32(dev, REG_CR, cr | 0x00000001 | 0x00000002)   # NETYPE? 先开�?    print("[phy] after : CR=0x%08X TXPAUSE=0x%04X" % (rd32(dev, REG_CR), rd32(dev, REG_TXPAUSE) & 0xFFFF))
 
     bssid = bytes.fromhex("021122334455")
     frame = build_beacon(bssid, "WifiIn-Test", ch)
     payload = tx_desc(len(frame)) + frame
-    print("[tx] beacon len=%d, 每 100ms 发一次，共 30 次" % len(frame))
+    print("[tx] beacon len=%d, �?100ms 发一次，�?30 �? % len(frame))
     ok = 0
     for i in range(30):
         sent, err = bulk_out(dev, payload)

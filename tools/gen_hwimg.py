@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """
-从经典 rtl8188eu 驱动里抽取 8188E 的初始化表，转成 wifiin 可回放的二进制。
-
-数据格式（odm 的 *Array 均为成对 u32）：
-    (offset, data) 有效写
-    v1 == 0xfe/0xfd/0xfc/0xfb/0xffe  延时标记
+从经�?rtl8188eu 驱动里抽�?8188E 的初始化表，转成 wifiin 可回放的二进制�?
+数据格式（odm �?*Array 均为成对 u32）：
+    (offset, data) 有效�?    v1 == 0xfe/0xfd/0xfc/0xfb/0xffe  延时标记
     v1 >= 0xCDCDCDCD                 条件块标记（板型/接口/平台），首版跳过
 
-输出记录: <u32 addr><u32 value> 8 字节/条
-    bb_phy.bin    → 写 0x800 + addr
-    bb_agc.bin    → 写 0x800 + addr
-    mac_reg.bin   → 写 addr
-    rf_radioa.bin → RF 间接写（LSSI），reg = addr
+输出记录: <u32 addr><u32 value> 8 字节/�?    bb_phy.bin    �?�?0x800 + addr
+    bb_agc.bin    �?�?0x800 + addr
+    mac_reg.bin   �?�?addr
+    rf_radioa.bin �?RF 间接写（LSSI），reg = addr
 """
 import re
 import struct
@@ -25,7 +22,7 @@ COND_THRESHOLD = 0xCDCDCDCD
 def grab_array(text: str, name: str):
     m = re.search(rf"{name}\s*\[\s*\]\s*=\s*\{{(.*?)\}}\s*;", text, re.S)
     if not m:
-        raise SystemExit(f"数组 {name} 未找到")
+        raise SystemExit(f"数组 {name} 未找�?)
     return [int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]+", m.group(1))]
 
 
@@ -53,7 +50,7 @@ def dump(path: Path, recs):
     with path.open("wb") as f:
         for a, b in recs:
             f.write(struct.pack("<2I", a & 0xFFFFFFFF, b & 0xFFFFFFFF))
-    print(f"  {path.name:16s} {len(recs):4d} 条  {path.stat().st_size:5d} B")
+    print(f"  {path.name:16s} {len(recs):4d} �? {path.stat().st_size:5d} B")
 
 
 def main():
@@ -72,7 +69,7 @@ def main():
         ("Array_RadioA_1T_8188E", rf_src, "rf_radioa.bin", ""),
     ]:
         recs, cond = pairs(grab_array(src, name))
-        print(f"{name}: 有效 {len(recs)} 条, 跳过条件块 {cond} 个")
+        print(f"{name}: 有效 {len(recs)} �? 跳过条件�?{cond} �?)
         dump(outdir / out, recs)
 
 
