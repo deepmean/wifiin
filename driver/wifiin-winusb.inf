@@ -1,0 +1,37 @@
+; WinUSB binding for Realtek RTL8188EUS (0bda:8179)
+; Install with:  pnputil /add-driver wifiin-winusb.inf /install
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %ManufacturerName%
+CatalogFile = wifiin-winusb.cat
+DriverVer   = 12/11/2026,1.0.0.0
+
+[Manufacturer]
+%ManufacturerName% = Standard, NTarm64, NTamd64
+
+[Standard.NTarm64]
+%DeviceName% = USB_Install, USB\VID_0BDA&PID_8179
+
+[Standard.NTamd64]
+%DeviceName% = USB_Install, USB\VID_0BDA&PID_8179
+
+[USB_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[USB_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{4D36E972-E325-11CE-BFC1-08002BE10318}"
+
+[Strings]
+ManufacturerName = "WifiIn"
+DeviceName       = "RTL8188EUS (WifiIn WinUSB)"
+

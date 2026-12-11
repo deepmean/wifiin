@@ -1,0 +1,48 @@
+name: build-wifiin
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Locate binaries
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse build -Include wifiin.exe,usb-1.0.dll,libusb-1.0.dll |
+            Select-Object FullName,Length | Format-Table -AutoSize
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $dst = "dist/${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Get-ChildItem -Recurse build -Include wifiin.exe,usb-1.0.dll,libusb-1.0.dll |
+            ForEach-Object { Copy-Item $_.FullName $dst -Force }
+          Copy-Item driver/wifiin-winusb.inf $dst -Force
+          Copy-Item driver/install.ps1 $dst -Force
+          Compress-Archive -Path "$dst/*" -DestinationPath "wifiin-${{ matrix.arch }}.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wifiin-${{ matrix.arch }}
+          path: wifiin-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
