@@ -107,11 +107,18 @@ static int venqt(rtl_dev *d, uint8_t reqtype, uint16_t value, uint16_t index,
 {
     if (rtl_dry_run) {
         if (reqtype == VENQT_READ) {
-            if (data) memset(data, 0, len);
+            if (data) {
+                memset(data, 0, len);
+                /* let the firmware-download poll succeed so the sequence can run */
+                if (value == REG_MCUFWDL && len >= 4) {
+                    data[0] = 0x04;   /* FWDL_ChkSum_rpt = BIT(2) */
+                    data[2] = 0x03;
+                }
+            }
             return 0;
         }
         printf("W %04X %u", value, len);
-        for (uint16_t i = 0; i < len; i++) printf(" %02X", data[i]);
+        for (uint16_t i = 0; i < len && i < 8; i++) printf(" %02X", data[i]);
         printf("\n");
         return 0;
     }
