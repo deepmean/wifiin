@@ -18,6 +18,33 @@ REG_CR = 0x0100
 REG_TXPAUSE = 0x0522
 BB_LSSI = 0x840
 RF_CHNLBW = 0x18
+REG_LLT_INIT = 0x01E0
+LLT_LAST_TX_ENTRY = 176
+TX_PAGE_BNDY = 0xAA
+
+
+def llt_write(dev, addr, data):
+    """_LLTWrite: addr[15:8] | data[7:0] | op(1=write)<<30, then poll op==0"""
+    wr(dev, REG_LLT_INIT, 4, ((addr & 0xFF) << 8) | (data & 0xFF) | (1 << 30))
+    for _ in range(2000):
+        cur = rd(dev, REG_LLT_INIT, 4)
+        if ((cur >> 30) & 0x3) == 0:
+            return 0
+        time.sleep(0.00005)
+    return -1
+
+
+def init_llt(dev, bndy=TX_PAGE_BNDY):
+    """InitLLTTable: ring for TX pages then RX pages (vendor order)"""
+    for i in range(bndy - 1):
+        if llt_write(dev, i, i + 1):
+            return -1
+    if llt_write(dev, bndy - 1, 0xFF):
+        return -1
+    for i in range(bndy, LLT_LAST_TX_ENTRY):
+        if llt_write(dev, i, i + 1):
+            return -1
+    return llt_write(dev, LLT_LAST_TX_ENTRY, bndy)
 
 
 def rd(dev, reg, n):
@@ -176,6 +203,11 @@ def main():
             wr(dev, 0x0608, 4, 0x0000FFFF)
             print("  rxset done")
             health(dev, "rxset")
+
+        elif stage == "llt":
+            rc = init_llt(dev)
+            print("  LLT init: %s" % ("ok" if rc == 0 else "FAILED"))
+            health(dev, "llt")
 
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
