@@ -272,6 +272,31 @@ def main():
             # --- IQK request flag equivalent: nothing synchronous on 8188E ---
             health(dev, "cal")
 
+        elif stage == "misc02":
+            # --- _InitWMACSetting: RCR without AAP, MAR all-ones ---
+            wr(dev, 0x0608, 4, 0x700060CE)
+            wr(dev, 0x0620, 4, 0xFFFFFFFF)
+            wr(dev, 0x0624, 4, 0xFFFFFFFF)
+            # --- _InitAdaptiveCtrl: RRSR = CCK 1M only, SIFS, retry limit ---
+            wr(dev, 0x0440, 4, 0x000FFFF1)
+            wr(dev, 0x0428, 2, 0x100A)          # REG_SPEC_SIFS
+            wr(dev, 0x042A, 2, 0x0707)          # REG_RL = _LRL(7)|_SRL(7)
+            # --- _InitEDCA ---
+            wr(dev, 0x063A, 2, 0x100A)          # REG_MAC_SPEC_SIFS
+            wr(dev, 0x0514, 2, 0x100A)          # REG_SIFS_CTX
+            wr(dev, 0x0516, 2, 0x100A)          # REG_SIFS_TRX
+            wr(dev, 0x0500, 4, 0x002FA226)      # EDCA VO
+            wr(dev, 0x0504, 4, 0x005EA324)      # EDCA VI
+            wr(dev, 0x0508, 4, 0x005EA42B)      # EDCA BE
+            wr(dev, 0x050C, 4, 0x0000A44F)      # EDCA BK
+            # --- enable MACTXEN/MACRXEN ---
+            wr(dev, REG_CR, 2, (rd(dev, REG_CR, 2) | 0x00C0))
+            # --- no-link MACID ---
+            wr(dev, 0x0484, 4, 0xFFFFFFFF)
+            wr(dev, 0x0488, 4, 0xFFFFFFFF)
+            print("  misc02 done: RCR/RRSR/SIFS/EDCA/RL/MACTXEN+MACRXEN")
+            health(dev, "misc02")
+
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             bssid = bytes.fromhex("021122334455")

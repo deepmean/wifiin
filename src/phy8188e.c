@@ -134,6 +134,31 @@ int rtl_rxset(rtl_dev *d)
     return 0;
 }
 
+
+/* MISC02 block from the working driver (usb_halinit.c). */
+int rtl_misc02(rtl_dev *d)
+{
+    if (rtl_write32(d, 0x0608, 0x700060CE)) return -1;   /* RCR w/o AAP */
+    if (rtl_write32(d, 0x0620, 0xFFFFFFFF)) return -1;   /* MAR */
+    if (rtl_write32(d, 0x0624, 0xFFFFFFFF)) return -1;
+    if (rtl_write32(d, 0x0440, 0x000FFFF1)) return -1;   /* RRSR: CCK 1M only */
+    if (rtl_write16(d, 0x0428, 0x100A)) return -1;       /* SPEC_SIFS */
+    if (rtl_write16(d, 0x042A, 0x0707)) return -1;       /* RL: LRL|SRL = 0x7 */
+    if (rtl_write16(d, 0x063A, 0x100A)) return -1;       /* MAC_SPEC_SIFS */
+    if (rtl_write16(d, 0x0514, 0x100A)) return -1;       /* SIFS_CTX */
+    if (rtl_write16(d, 0x0516, 0x100A)) return -1;       /* SIFS_TRX */
+    if (rtl_write32(d, 0x0500, 0x002FA226)) return -1;   /* EDCA VO */
+    if (rtl_write32(d, 0x0504, 0x005EA324)) return -1;   /* EDCA VI */
+    if (rtl_write32(d, 0x0508, 0x005EA42B)) return -1;   /* EDCA BE */
+    if (rtl_write32(d, 0x050C, 0x0000A44F)) return -1;   /* EDCA BK */
+    uint16_t cr = 0;
+    if (rtl_read16(d, REG_CR, &cr)) return -1;
+    if (rtl_write16(d, REG_CR, (uint16_t)(cr | 0x00C0))) return -1;  /* MACTXEN|MACRXEN */
+    if (rtl_write32(d, 0x0484, 0xFFFFFFFF)) return -1;   /* MACID_NO_LINK_0 */
+    if (rtl_write32(d, 0x0488, 0xFFFFFFFF)) return -1;   /* MACID_NO_LINK_1 */
+    return 0;
+}
+
 /* ---------- full bring-up ---------- */
 
 int rtl_bringup(rtl_dev *d, const char *tdir, const char *fwpath, int ch)
@@ -170,8 +195,13 @@ int rtl_bringup(rtl_dev *d, const char *tdir, const char *fwpath, int ch)
     printf("      %d failed\n", rc);
     if (rtl_set_channel(d, ch)) return -1;
 
-    printf("[8/8] mac state machine\n");
+    printf("[8/10] mac state machine\n");
     if (rtl_rxset(d)) return -1;
+
+    printf("[9/10] misc02 (RCR/RRSR/SIFS/EDCA/MACTXEN+MACRXEN)\n");
+    if (rtl_misc02(d)) return -1;
+
+    printf("[10/10] llt\n");
 
     printf("[+] bring-up done\n");
     return 0;
