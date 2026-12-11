@@ -184,8 +184,9 @@ def main():
         rates = bytes([0x82, 0x84, 0x8B, 0x96])
         frame += bytes([1, len(rates)]) + rates
         desc = bytearray(32)
-        struct.pack_into("<I", desc, 0, (1 << 31) | (1 << 30) | (1 << 29) | len(frame))
-        struct.pack_into("<I", desc, 4, 0x10 << 16)
+        struct.pack_into("<I", desc, 0,
+                         (1 << 31) | (1 << 30) | (1 << 29) | (32 << 16) | len(frame))
+        struct.pack_into("<I", desc, 4, 0x05 << 8)   # QSEL_SHT=8, mgmt queue
         payload = bytes(desc) + bytes(frame)
         for _ in range(20):
             sent, e = bulk_out(dev, payload)

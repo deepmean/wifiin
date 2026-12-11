@@ -122,8 +122,11 @@ def main():
 
     f = beacon(1)
     desc = bytearray(32)
-    struct.pack_into("<I", desc, 0, (1 << 31) | (1 << 30) | (1 << 29) | len(f))
-    struct.pack_into("<I", desc, 4, (qsel & 0x1F) << 16)
+    # rtl8188eu_xmit.c: OWN|FSG|LSG + ((TXDESC_SIZE+OFFSET_SZ)<<OFFSET_SHT) + len
+    struct.pack_into("<I", desc, 0,
+                     (1 << 31) | (1 << 30) | (1 << 29) | (32 << 16) | len(f))
+    # QSEL_SHT = 8
+    struct.pack_into("<I", desc, 4, (qsel & 0x1F) << 8)
     pkt = bytes(desc) + f
 
     ok = 0
