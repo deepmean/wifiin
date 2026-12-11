@@ -243,6 +243,28 @@ def main():
             print("  txpower restored (%d regs)" % len(vals))
             health(dev, "papply")
 
+        elif stage == "cal":
+            import rf_rw
+            # --- TX report + DMA tweaks from working driver's init tail ---
+            wrb(dev, 0x0421, 0x0F)                   # FWHW_TXQ_CTRL+1 : enable TX report
+            wr(dev, 0x04F0, 2, 0x3DF0)               # REG_TX_RPT_TIME
+            wrb(dev, 0x04D3, 0x01)                   # EARLY_MODE_CONTROL+3
+            wr(dev, 0x020C, 2, (rd(dev, 0x020C, 2) | (1 << 9)))   # DROP_DATA_EN
+            wr(dev, 0x0420, 4, rd(dev, 0x0420, 4) | (1 << 12))    # ack for mgmt xmit
+            wrb(dev, 0xFE58, 0x00)                   # REG_USB_HRPWM
+            print("  tx-report/dma/usb regs done")
+
+            # --- LC calibration (LCK): RF 0x18 bit15 pulse ---
+            lc = rf_rw.rf_read(dev, 0x18)
+            rf_rw.rf_write(dev, 0x18, lc | 0x8000)
+            time.sleep(0.12)
+            rf_rw.rf_write(dev, 0x18, lc)
+            back = rf_rw.rf_read(dev, 0x18)
+            print("  LCK done: 0x%05X -> 0x%05X" % (lc, back))
+
+            # --- IQK request flag equivalent: nothing synchronous on 8188E ---
+            health(dev, "cal")
+
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             bssid = bytes.fromhex("021122334455")
