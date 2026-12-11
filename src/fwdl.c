@@ -32,25 +32,49 @@ static int fwdl_enable(rtl_dev *d, int enable)
 #define MAX_REG_BLOCK_SIZE 196
 
 /*
- * 实机验证：196B 块写一旦跨越 4096 边界，芯片会 stall 控制端点
- * （WinUSB 报 ERROR_GEN_FAILURE=31，随后设备从总线掉落）。
- * 因此所有块必须按 4KB 页对齐切分。
+ * 实机验证 + 源码对照结论（_PageWrite / _WriteFW）：
+ *   固件按 4KB 分页写入。每页先把页号写进 REG_MCUFWDL+2 的 bit[2:0]，
+ *   页内地址从 FW_8188E_START_ADDRESS 重新从 0 开始累加。
+ *   用绝对地址线性写到 0x4000 之后芯片会 stall 控制端点（ERROR_GEN_FAILURE）。
  */
+#define MAX_DLFW_PAGE_SIZE 4096
+
+static int set_page(rtl_dev *d, uint32_t page)
+{
+    uint8_t v = 0;
+    if (rtl_read8(d, REG_MCUFWDL + 2, &v)) return -1;
+    v = (uint8_t)((v & 0xF8) | (page & 0x07));
+    return rtl_write8(d, REG_MCUFWDL + 2, v);
+}
+
+/* 页内块写：地址始终从 FW_START 起算 */
 static int block_write(rtl_dev *d, const uint8_t *buf, uint32_t size)
 {
     uint32_t off = 0;
     while (off < size) {
-        uint32_t page_left = 4096 - (off % 4096);
         uint32_t n = size - off;
-
         if (n > MAX_REG_BLOCK_SIZE) n = MAX_REG_BLOCK_SIZE;
-        if (n > page_left)          n = page_left;
-
         if (rtl_writeN(d, FW_8188E_START_ADDRESS + off, buf + off, (uint16_t)n))
             return -1;
         off += n;
     }
-    printf("[fw] %u bytes written in page-aligned blocks\n", size);
+    return 0;
+}
+
+static int write_fw(rtl_dev *d, const uint8_t *buf, uint32_t size)
+{
+    uint32_t pages = size / MAX_DLFW_PAGE_SIZE;
+    uint32_t rem   = size % MAX_DLFW_PAGE_SIZE;
+
+    for (uint32_t p = 0; p < pages; p++) {
+        if (set_page(d, p)) return -1;
+        if (block_write(d, buf + p * MAX_DLFW_PAGE_SIZE, MAX_DLFW_PAGE_SIZE)) return -1;
+    }
+    if (rem) {
+        if (set_page(d, pages)) return -1;
+        if (block_write(d, buf + pages * MAX_DLFW_PAGE_SIZE, rem)) return -1;
+    }
+    printf("[fw] %u bytes in %u page(s) + %u bytes\n", size, pages, rem);
     return 0;
 }
 
@@ -98,7 +122,7 @@ int rtl_fw_download(rtl_dev *d, const char *path)
         rtl_write8(d, REG_MCUFWDL, (uint8_t)(mcu | FWDL_CHKSUM_RPT));
 
     if (fwdl_enable(d, 1)) { free(img); return -1; }
-    int r = block_write(d, img, (uint32_t)sz);
+    int r = write_fw(d, img, (uint32_t)sz);
     if (fwdl_enable(d, 0)) { free(img); return -1; }
     free(img);
     if (r) return -1;
