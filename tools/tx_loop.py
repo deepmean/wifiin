@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Continuously inject a WifiIn-Test beacon for N seconds (TX throughput test).
 
 usage: tx_loop.py [seconds] [channel]
@@ -26,7 +26,7 @@ def main():
 
     bssid = bytes.fromhex("021122334455")
     f = bytearray(b"\x80\x00\x00\x00" + b"\xff" * 6 + bssid + bssid + b"\x00\x00")
-    f += b"\x00" * 8 + struct.pack("<HH", 100, 0x0431)
+    f += b"\x00" * 8 + struct.pack("<HH", 100, 0x0401)
     ssid = b"WifiIn-Test"
     f += bytes([0, len(ssid)]) + ssid + bytes([3, 1, ch])
     rates = bytes([0x82, 0x84, 0x8B, 0x96])

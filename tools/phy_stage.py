@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """RTL8188EUS staged bring-up (Windows/WinUSB). ASCII only.
 
 usage: phy_stage.py <stage> <tables_dir> [channel]
@@ -225,6 +225,23 @@ def main():
             wr(dev, 0x0510, 2, 0x660F)          # REG_BCNTCFG
             print("  tail: RDG + antenna + BCN regs written")
             health(dev, "tail")
+
+        elif stage == "psnap":
+            # 上电后 EFUSE autoload 已把校准功率写进这些寄存器；BB 表会覆盖它们。
+            regs = [0xE00, 0xE04, 0xE08, 0xE10, 0xE14, 0xE18, 0xE1C,
+                    0x830, 0x834, 0x838, 0x83C, 0x848]
+            vals = {("%03X" % r): rd(dev, r, 4) for r in regs}
+            (tdir / "txpower.json").write_text(__import__("json").dumps(vals))
+            print("  txpower snapshot: " + ", ".join("%s=0x%08X" % (k, v) for k, v in vals.items()))
+            health(dev, "psnap")
+
+        elif stage == "papply":
+            import json
+            vals = json.loads((tdir / "txpower.json").read_text())
+            for k, v in vals.items():
+                wr(dev, int(k, 16), 4, v)
+            print("  txpower restored (%d regs)" % len(vals))
+            health(dev, "papply")
 
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
