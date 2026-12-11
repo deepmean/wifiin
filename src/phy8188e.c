@@ -159,6 +159,46 @@ int rtl_misc02(rtl_dev *d)
     return 0;
 }
 
+/* TX-report / DMA / USB regs from the working driver's init tail. */
+int rtl_cal(rtl_dev *d)
+{
+    uint16_t v16 = 0;
+    uint32_t v32 = 0;
+    if (rtl_write8(d, 0x0421, 0x0F)) return -1;              /* FWHW_TXQ_CTRL+1 */
+    if (rtl_write16(d, 0x04F0, 0x3DF0)) return -1;           /* TX_RPT_TIME */
+    if (rtl_write8(d, 0x04D3, 0x01)) return -1;              /* EARLY_MODE_CONTROL+3 */
+    if (rtl_read16(d, 0x020C, &v16)) return -1;
+    if (rtl_write16(d, 0x020C, (uint16_t)(v16 | (1 << 9)))) return -1;  /* DROP_DATA_EN */
+    if (rtl_read32(d, 0x0420, &v32)) return -1;
+    if (rtl_write32(d, 0x0420, v32 | (1u << 12))) return -1;  /* ack for mgmt xmit */
+    if (rtl_write8(d, 0xFE58, 0x00)) return -1;              /* USB_HRPWM */
+    return 0;
+}
+
+/* Vendor card_disable_flow + card_enable_flow (USB entries): software power cycle. */
+int rtl_powercycle(rtl_dev *d)
+{
+    static const uint32_t down_reg[] = {0x001F, 0x0023, 0x0005, 0x0026, 0x0005, 0x0007, 0x0041, 0xFE10};
+    static const uint8_t  down_msk[] = {0xFF, 0x10, 0x02, 0x80, 0x18, 0xFF, 0x10, 0x10};
+    static const uint8_t  down_val[] = {0x00, 0x10, 0x02, 0x80, 0x08, 0x00, 0x00, 0x10};
+    static const uint32_t up_reg[]   = {0x0005, 0x0002, 0x0026, 0x0005, 0x0005, 0x0005, 0x0023};
+    static const uint8_t  up_msk[]   = {0x18, 0x03, 0x80, 0x80, 0x18, 0x01, 0x10};
+    static const uint8_t  up_val[]   = {0x00, 0x00, 0x80, 0x00, 0x00, 0x01, 0x00};
+    for (size_t i = 0; i < sizeof(down_reg) / sizeof(down_reg[0]); i++) {
+        uint8_t cur = 0;
+        if (rtl_read8(d, down_reg[i], &cur)) return -1;
+        if (rtl_write8(d, down_reg[i],
+                       (uint8_t)((cur & ~down_msk[i]) | (down_val[i] & down_msk[i])))) return -1;
+    }
+    for (size_t i = 0; i < sizeof(up_reg) / sizeof(up_reg[0]); i++) {
+        uint8_t cur = 0;
+        if (rtl_read8(d, up_reg[i], &cur)) return -1;
+        if (rtl_write8(d, up_reg[i],
+                       (uint8_t)((cur & ~up_msk[i]) | (up_val[i] & up_msk[i])))) return -1;
+    }
+    return 0;
+}
+
 /* ---------- full bring-up ---------- */
 
 int rtl_bringup(rtl_dev *d, const char *tdir, const char *fwpath, int ch)
@@ -202,6 +242,9 @@ int rtl_bringup(rtl_dev *d, const char *tdir, const char *fwpath, int ch)
     if (rtl_misc02(d)) return -1;
 
     printf("[10/10] llt\n");
+
+    printf("[11] cal (TX report + mgmt ack + USB HRPWM)\n");
+    if (rtl_cal(d)) return -1;
 
     printf("[+] bring-up done\n");
     return 0;
