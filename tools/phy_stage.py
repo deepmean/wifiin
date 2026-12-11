@@ -353,6 +353,18 @@ def main():
                       % (names[t], a, b, "+%d" % (b - a) if b != a else "flat"))
             health(dev, "rxdiag")
 
+        elif stage == "rfpath":
+            # phy_setrfpathswitch_8188e(main = true, is2t = false)
+            #   LEDCFG2 |= BIT7
+            #   SetBBReg(rFPGA0_XAB_RFParameter, BIT13, 1)
+            #   SetBBReg(rFPGA0_XA_RFInterfaceOE, BIT8|BIT9, 0x2)  -> Main
+            wrb(dev, 0x004E, rdb(dev, 0x004E) | 0x80)
+            wr(dev, 0x0878, 4, rd(dev, 0x0878, 4) | 0x2000)
+            wr(dev, 0x0860, 4, (rd(dev, 0x0860, 4) & ~0x300) | 0x200)
+            print("  rf path -> Main: BB860=0x%08X BB878=0x%08X LEDCFG2=0x%02X"
+                  % (rd(dev, 0x0860, 4), rd(dev, 0x0878, 4), rdb(dev, 0x004E)))
+            health(dev, "rfpath")
+
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             bssid = bytes.fromhex("021122334455")
