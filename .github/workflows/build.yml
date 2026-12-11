@@ -39,18 +39,8 @@ jobs:
           cmake --build deps/libusb-build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "libusb build failed" }
 
-          $lib = Get-ChildItem -Recurse deps/libusb-build -File |
-                 Where-Object { $_.Name -in @('usb-1.0.lib','libusb-1.0.lib') -and $_.FullName -match 'Release' } |
-                 Select-Object -First 1
-          if (-not $lib) {
-            Get-ChildItem -Recurse deps/libusb-build -Include *.lib | Select-Object FullName
-            throw "libusb import library not found"
-          }
-          Write-Host "libusb import lib: $($lib.FullName)"
-
-          $inc = Join-Path $src.FullName 'libusb'
           cmake -S . -B build -A ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release `
-            -DLIBUSB_INCLUDE_DIR="$inc" -DLIBUSB_LIBRARY="$($lib.FullName)"
+            -DWIFIIN_BUNDLED_LIBUSB=ON -DLIBUSB_SRC="$($src.FullName)"
           if ($LASTEXITCODE -ne 0) { throw "wifiin configure failed" }
           cmake --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "wifiin build failed" }

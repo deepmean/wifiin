@@ -8,18 +8,26 @@ if (NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# --- libusb: pass -DLIBUSB_INCLUDE_DIR=... -DLIBUSB_LIBRARY=... (see CI) ---
-find_path(LIBUSB_INCLUDE_DIR libusb.h PATH_SUFFIXES libusb-1.0)
-find_library(LIBUSB_LIBRARY NAMES libusb-1.0 usb-1.0)
+option(WIFIIN_BUNDLED_LIBUSB "Build libusb from -DLIBUSB_SRC as a subproject" OFF)
 
-if (NOT LIBUSB_INCLUDE_DIR OR NOT LIBUSB_LIBRARY)
-  message(FATAL_ERROR
-    "libusb not found. Build it first and pass:\n"
-    "  -DLIBUSB_INCLUDE_DIR=<libusb>/libusb\n"
-    "  -DLIBUSB_LIBRARY=<libusb>/build/src/Release/usb-1.0.lib")
+if (WIFIIN_BUNDLED_LIBUSB)
+  if (NOT LIBUSB_SRC)
+    message(FATAL_ERROR "set -DLIBUSB_SRC=<path to libusb source root>")
+  endif()
+  set(LIBUSB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(LIBUSB_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+  add_subdirectory(${LIBUSB_SRC} ${CMAKE_BINARY_DIR}/libusb)
+  set(LIBUSB_TARGET usb-1.0)
+  message(STATUS "libusb: bundled from ${LIBUSB_SRC}")
+else()
+  find_path(LIBUSB_INCLUDE_DIR libusb.h PATH_SUFFIXES libusb-1.0)
+  find_library(LIBUSB_LIBRARY NAMES libusb-1.0 usb-1.0)
+  if (NOT LIBUSB_INCLUDE_DIR OR NOT LIBUSB_LIBRARY)
+    message(FATAL_ERROR "libusb not found; pass -DWIFIIN_BUNDLED_LIBUSB=ON -DLIBUSB_SRC=...")
+  endif()
+  set(LIBUSB_TARGET ${LIBUSB_LIBRARY})
+  message(STATUS "libusb: ${LIBUSB_LIBRARY}")
 endif()
-message(STATUS "libusb include: ${LIBUSB_INCLUDE_DIR}")
-message(STATUS "libusb library: ${LIBUSB_LIBRARY}")
 
 add_executable(wifiin
   src/main.c
@@ -33,7 +41,7 @@ add_executable(wifiin
 )
 
 target_include_directories(wifiin PRIVATE src ${LIBUSB_INCLUDE_DIR})
-target_link_libraries(wifiin PRIVATE ${LIBUSB_LIBRARY})
+target_link_libraries(wifiin PRIVATE ${LIBUSB_TARGET})
 
 if (MSVC)
   target_compile_options(wifiin PRIVATE /W3 /O2)
