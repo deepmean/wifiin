@@ -41,6 +41,7 @@ jobs:
         if: matrix.arch == 'x64'
         shell: pwsh
         run: |
+          $env:PYTHONIOENCODING = 'utf-8'
           python tools/test_bringup_seq.py
           if ($LASTEXITCODE -ne 0) { throw "bring-up sequence regression failed" }
 
