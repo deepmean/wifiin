@@ -17,12 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout libusb
-        uses: actions/checkout@v4
-        with:
-          repository: libusb/libusb
-          ref: v1.0.27
-          path: deps/libusb
+      - name: Fetch libusb source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://codeload.github.com/libusb/libusb/zip/refs/tags/v1.0.27' -OutFile libusb.zip
+          Expand-Archive libusb.zip -DestinationPath deps -Force
+          if (Test-Path deps/libusb) { Remove-Item -Recurse -Force deps/libusb }
+          Move-Item deps/libusb-1.0.27 deps/libusb
+          if (-not (Test-Path deps/libusb/CMakeLists.txt)) { throw "libusb source missing after unzip" }
+          Get-ChildItem deps/libusb -File | Select-Object -First 6 Name | Format-Table -AutoSize
 
       - name: Build libusb (${{ matrix.arch }})
         shell: pwsh

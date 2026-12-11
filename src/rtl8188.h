@@ -50,6 +50,9 @@ int rtl_bulk_in (rtl_dev *d, void *buf, int len, int timeout_ms);
 int rtl_fw_download(rtl_dev *d, const char *path);
 int rtl_fw_ready(rtl_dev *d);
 
+/* init_seq.c */
+int rtl_replay_pwrseq(rtl_dev *d, const char *path);
+
 /* tx.c */
 void rtl_txdesc_init(tx_desc_t *desc, uint16_t frame_len, uint8_t qsel,
                      uint8_t rate, int use_rts);
@@ -66,4 +69,3 @@ int  rtl_monitor(rtl_dev *d, const char *pcap_path, int seconds);
 void radiotap_write(uint8_t *buf, int *len, int channel, int flags);
 int  pcap_open_file(const char *path, uint32_t linktype);
 int  pcap_write(int fd, const void *data, uint32_t len);
-

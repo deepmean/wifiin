@@ -25,6 +25,7 @@ add_executable(wifiin
   src/main.c
   src/usb_rtl8188.c
   src/fwdl.c
+  src/init_seq.c
   src/rx.c
   src/tx.c
   src/frame.c

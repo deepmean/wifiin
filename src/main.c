@@ -9,6 +9,7 @@ static void usage(void)
          "  wifiin info                       列出设备与 SYS_CFG\n"
          "  wifiin reg <hex>                  读 32-bit 寄存器\n"
          "  wifiin fw <rtl8188eufw.bin>       下载固件\n"
+         "  wifiin init <poweron.bin>         回放上电序列表\n"
          "  wifiin mon <out.pcap> [sec]       监听模式抓包 (radiotap)\n"
          "  wifiin deauth <bssid> <sta> [n]   注入 deauth 帧\n"
          "  wifiin beacon <bssid> <ssid> <ch> 注入 beacon 帧\n"
@@ -52,6 +53,9 @@ int main(int argc, char **argv)
     } else if (!strcmp(argv[1], "fw") && argc >= 3) {
         rc = rtl_fw_download(d, argv[2]) ? 4 : 0;
 
+    } else if (!strcmp(argv[1], "init") && argc >= 3) {
+        rc = rtl_replay_pwrseq(d, argv[2]) ? 7 : 0;
+
     } else if (!strcmp(argv[1], "mon") && argc >= 3) {
         int sec = (argc >= 4) ? atoi(argv[3]) : 30;
         rc = rtl_monitor(d, argv[2], sec) ? 5 : 0;
@@ -91,4 +95,3 @@ int main(int argc, char **argv)
     rtl_close(d);
     return rc;
 }
-
