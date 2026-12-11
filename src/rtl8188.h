@@ -11,6 +11,9 @@
 
 #define VENQT_READ           0xC0
 #define VENQT_WRITE          0x40
+
+/* 1 = dry-run: record register writes to stdout instead of touching hardware */
+extern int rtl_dry_run;
 #define VENQT_REQ            0x05
 
 /* ---- registers (from hal_com_reg.h / rtl8188e_hal.h) ---- */

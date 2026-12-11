@@ -91,6 +91,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) { usage(); return 1; }
     if (!strcmp(argv[1], "selftest")) return cmd_selftest();
+    if (getenv("WIFIIN_DRY")) rtl_dry_run = 1;
     rtl_dev *d = rtl_open();
     if (!d) return 2;
 

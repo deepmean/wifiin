@@ -9,7 +9,7 @@
 #include <string.h>
 #include <stdint.h>
 
-/* INF 里 DeviceInterfaceGUIDs 注册的接口 GUID = Net 类 GUID */
+/* Interface GUID registered by DeviceInterfaceGUIDs in the INF (Net class GUID) */
 DEFINE_GUID(GUID_DEVINTERFACE_WIFIIN,
             0x4d36e972, 0xe325, 0x11ce,
             0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18);
@@ -19,6 +19,8 @@ struct rtl_dev {
     WINUSB_INTERFACE_HANDLE wu;
     int     last_error;
 };
+
+int rtl_dry_run = 0;
 
 static void set_err(rtl_dev *d, const char *what, DWORD e)
 {
@@ -58,11 +60,15 @@ static char *find_device_path(void)
 
 rtl_dev *rtl_open(void)
 {
+    if (rtl_dry_run) {
+        printf("[dry-run] no hardware access, register writes are traced\n");
+        return (rtl_dev *)calloc(1, sizeof(rtl_dev));
+    }
     char *path = find_device_path();
     if (!path) {
         fprintf(stderr,
-            "[usb] 找不到 0bda:8179 的 WinUSB 接口。\n"
-            "      先跑 driver/install.ps1 绑定 WinUSB，并确认设备 Status=OK。\n");
+            "[usb] WinUSB interface for 0bda:8179 not found.\n"
+            "      Run driver/install.ps1 first and make sure Status=OK.\n");
         return NULL;
     }
 
@@ -90,6 +96,7 @@ rtl_dev *rtl_open(void)
 void rtl_close(rtl_dev *d)
 {
     if (!d) return;
+    if (rtl_dry_run) { free(d); return; }
     WinUsb_Free(d->wu);
     CloseHandle(d->file);
     free(d);
@@ -98,6 +105,16 @@ void rtl_close(rtl_dev *d)
 static int venqt(rtl_dev *d, uint8_t reqtype, uint16_t value, uint16_t index,
                  uint8_t *data, uint16_t len)
 {
+    if (rtl_dry_run) {
+        if (reqtype == VENQT_READ) {
+            if (data) memset(data, 0, len);
+            return 0;
+        }
+        printf("W %04X %u", value, len);
+        for (uint16_t i = 0; i < len; i++) printf(" %02X", data[i]);
+        printf("\n");
+        return 0;
+    }
     WINUSB_SETUP_PACKET pkt;
     pkt.RequestType = reqtype;
     pkt.Request     = VENQT_REQ;
@@ -150,6 +167,7 @@ int rtl_writeN(rtl_dev *d, uint32_t reg, const void *buf, uint16_t len)
 
 int rtl_bulk_out(rtl_dev *d, const void *buf, int len, int timeout_ms)
 {
+    if (rtl_dry_run) { (void)d; (void)buf; (void)timeout_ms; return len; }
     ULONG sent = 0;
     (void)timeout_ms;
     if (!WinUsb_WritePipe(d->wu, EP_BULK_OUT, (PUCHAR)buf, (ULONG)len, &sent, NULL)) {
@@ -161,6 +179,7 @@ int rtl_bulk_out(rtl_dev *d, const void *buf, int len, int timeout_ms)
 
 int rtl_bulk_in(rtl_dev *d, void *buf, int len, int timeout_ms)
 {
+    if (rtl_dry_run) { (void)d; (void)buf; (void)len; (void)timeout_ms; return 0; }
     OVERLAPPED ov = {0};
     ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
     if (!ov.hEvent) return -1;
