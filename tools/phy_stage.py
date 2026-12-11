@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""8188E 分阶段 bring-up，每阶段后做健康检查（读 SYS_CFG）。
+   任一阶段 err=121 就说明该阶段写坏了，用 pnputil /restart-device 恢复。
+
+用法: phy_stage.py <stage> [tables_dir] [channel]
+      stage = probe | poweron | mac | bb | rf | channel | tx
+"""
+import struct
+import sys
+import time
+from pathlib import Path
+
+from winusb_probe import open_device, control, bulk_out, DEVICE_PATH
+
+REG_SYS_CFG = 0x00F0
+REG_MCUFWDL = 0x0080
+REG_SYS_FUNC_EN = 0x0002
+REG_TXPAUSE = 0x0522
+BB_LSSI = 0x840
+RF_CHNLBW = 0x18
+
+
+def rd32(dev, reg):
+    raw, err = control(dev, 0xC0, reg, 4)
+    if raw is None:
+        raise OSError("rd32 0x%04X err=%s" % (reg, err))
+    return int.from_bytes(raw, "little")
+
+
+def wr32(dev, reg, val):
+    _, err = control(dev, 0x40, reg, 4, val.to_bytes(4, "little"))
+    if err:
+        raise OSError("wr32 0x%04X err=%s" % (reg, err))
+
+
+def wr16(dev, reg, val):
+    _, err = control(dev, 0x40, reg, 2, val.to_bytes(2, "little"))
+    if err:
+        raise OSError("wr16 0x%04X err=%s" % (reg, err))
+
+
+def rd16(dev, reg):
+    raw, err = control(dev, 0xC0, reg, 2)
+    if raw is None:
+        raise OSError("rd16 0x%04X err=%s" % (reg, err))
+    return int.from_bytes(raw, "little")
+
+
+def health(dev, tag):
+    v = rd32(dev, REG_SYS_CFG)
+    m = rd32(dev, REG_MCUFWDL)
+    print("  [ok] %-8s SYS_CFG=0x%08X MCUFWDL=0x%08X" % (tag, v, m))
+    return v
+
+
+def replay(dev, path, kind):
+    data = Path(path).read_bytes()
+    if kind == "pwrseq":
+        # 20 字节记录: base, offset, msk, value, cmd
+        n = len(data) // 20
+        applied = 0
+        for i in range(n):
+            base, off, msk, val, cmd = struct.unpack_from("<5I", data, i * 20)
+            if cmd != 0x01:            # 只处理 PWR_CMD_WRITE
+                continue
+            reg = (base + off) & 0xFFFFFFFF
+            cur = rd32(dev, reg)
+            wr32(dev, reg, (cur & ~msk) | (val & msk))
+            applied += 1
+        return applied
+
+    n = len(data) // 8
+    for i in range(n):
+        a, v = struct.unpack_from("<2I", data, i * 8)
+        if kind == "mac":
+            wr32(dev, a, v)
+        elif kind == "bb":
+            wr32(dev, 0x800 + a, v)
+        elif kind == "rf":
+            wr32(dev, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF))
+    return n
+
+
+def main():
+    stage = sys.argv[1] if len(sys.argv) > 1 else "probe"
+    tdir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("tables")
+    ch = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+
+    dev, err = open_device(DEVICE_PATH)
+    if dev is None:
+        print("[x] open failed err=%s" % err)
+        return 2
+
+    health(dev, "before")
+
+    if stage == "probe":
+        print("  FUNC_EN=0x%04X" % rd16(dev, REG_SYS_FUNC_EN))
+        return 0
+
+    if stage == "poweron":
+        print("[stage] poweron  %d 条" % replay(dev, tdir / "poweron.bin", "pwrseq"))
+        health(dev, "poweron")
+
+    elif stage == "mac":
+        print("[stage] mac      %d 条" % replay(dev, tdir / "mac_reg.bin", "mac"))
+        health(dev, "mac")
+
+    elif stage == "bb":
+        fe = rd16(dev, REG_SYS_FUNC_EN)
+        print("  FUNC_EN=0x%04X -> 置 BIT0|BIT1" % fe)
+        wr16(dev, REG_SYS_FUNC_EN, fe | 0x0003)
+        time.sleep(0.01)
+        health(dev, "funcen")
+        print("[stage] bb_phy   %d 条" % replay(dev, tdir / "bb_phy.bin", "bb"))
+        health(dev, "bb_phy")
+        print("[stage] bb_agc   %d 条" % replay(dev, tdir / "bb_agc.bin", "bb"))
+        health(dev, "bb_agc")
+
+    elif stage == "rf":
+        print("[stage] rf       %d 条" % replay(dev, tdir / "rf_radioa.bin", "rf"))
+        health(dev, "rf")
+
+    elif stage == "channel":
+        wr32(dev, BB_LSSI, ((RF_CHNLBW & 0xFF) << 20) | (ch & 0xFFF))
+        time.sleep(0.01)
+        print("  RF_CHNLBW=%d" % ch)
+        health(dev, "channel")
+
+    elif stage == "tx":
+        wr16(dev, REG_TXPAUSE, 0x0000)
+        health(dev, "txpause0")
+        frame = bytearray()
+        frame += b"\x80\x00\x00\x00" + b"\xff" * 6 + bytes.fromhex("021122334455") * 2 + b"\x00\x00"
+        frame += b"\x00" * 8 + struct.pack("<HH", 100, 0x0431)
+        ssid = b"WifiIn-Test"
+        frame += bytes([0, len(ssid)]) + ssid + bytes([1, 1, ch])
+        rates = bytes([0x82, 0x84, 0x8B, 0x96])
+        frame += bytes([1, len(rates)]) + rates
+        desc = bytearray(32)
+        struct.pack_into("<I", desc, 0, (1 << 31) | (1 << 30) | (1 << 29) | len(frame))
+        struct.pack_into("<I", desc, 4, 0x10 << 16)
+        payload = bytes(desc) + bytes(frame)
+        for _ in range(20):
+            sent, e = bulk_out(dev, payload)
+            if sent is None:
+                print("[tx] bulk err=%s" % e)
+                return 3
+            time.sleep(0.1)
+        print("[tx] 20 帧已提交")
+        health(dev, "tx")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
