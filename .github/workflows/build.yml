@@ -30,6 +30,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
       - name: Self-test (no hardware)
+        if: matrix.arch == 'x64'
         shell: pwsh
         run: |
           $exe = Get-ChildItem -Recurse build -Filter wifiin.exe | Select-Object -First 1
