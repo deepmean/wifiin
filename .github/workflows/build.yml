@@ -29,6 +29,13 @@ jobs:
           cmake --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
+      - name: Self-test (no hardware)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse build -Filter wifiin.exe | Select-Object -First 1
+          & $exe.FullName selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest failed" }
+
       - name: Locate binaries
         shell: pwsh
         run: |

@@ -16,6 +16,7 @@ static void usage(void)
          "  wifiin deauth <bssid> <sta> [n]   注入 deauth 帧\n"
          "  wifiin beacon <bssid> <ssid> <ch> 注入 beacon 帧\n"
          "  wifiin probe <ssid>               注入 probe request\n"
+         "  wifiin selftest                   离线自测（描述符/ RX 解析/ pcap）\n"
          "\n可选环境变量: WIFIIN_QSEL(hex) WIFIIN_RATE(dec) WIFIIN_EP(hex)");
 }
 
@@ -28,9 +29,68 @@ static int parse_mac(const char *s, uint8_t out[6])
     return 0;
 }
 
+/* 不需要硬件的自测：TX 描述符校验和 / RX 描述符解析 / pcap 写盘 */
+static int cmd_selftest(void)
+{
+    int fails = 0;
+
+    /* 1. TX descriptor: len=77, qsel=0x12 -> dw0=0xE020004D, checksum=0x73ED */
+    tx_desc_t desc;
+    rtl_txdesc_init(&desc, 77, 0x12, 0, 0);
+    printf("[1] txdesc dw0=0x%08X dw1=0x%08X cs=0x%04X ",
+           desc.txdw[0], desc.txdw[1], desc.txdw[7] & 0xFFFF);
+    if (desc.txdw[0] == 0xE020004Du && desc.txdw[1] == 0x00001200u &&
+        (desc.txdw[7] & 0xFFFF) == 0x73EDu) {
+        puts("OK");
+    } else {
+        puts("FAIL"); fails++;
+    }
+
+    /* 2. RX descriptor: pkt_len=100, drvinfo=2*8=16 -> frame_off=24+16=40 */
+    uint8_t rx[256];
+    memset(rx, 0, sizeof(rx));
+    uint32_t dw0 = 100u | (2u << 16);          /* pkt_len=100, drvinfo_sz=2 */
+    rx[0] = (uint8_t)(dw0 & 0xFF);
+    rx[1] = (uint8_t)((dw0 >> 8) & 0xFF);
+    rx[2] = (uint8_t)((dw0 >> 16) & 0xFF);
+    rx[3] = (uint8_t)((dw0 >> 24) & 0xFF);
+    rx_info_t info;
+    int foff = -1;
+    int rc = rtl_rx_parse(rx, sizeof(rx), &info, &foff);
+    printf("[2] rxparse rc=%d len=%u drvinfo=%u off=%d ",
+           rc, info.pkt_len, info.drvinfo_sz, foff);
+    if (rc == 0 && info.pkt_len == 100 && info.drvinfo_sz == 16 && foff == 40) {
+        puts("OK");
+    } else {
+        puts("FAIL"); fails++;
+    }
+
+    /* 3. pcap 写盘 + radiotap 头 */
+    const char *tmp = "selftest.pcap";
+    int fd = pcap_open_file(tmp, 127);
+    uint8_t out[128];
+    int rl = 0;
+    radiotap_write(out, &rl, 1, 0);
+    if (fd >= 0 && rl > 0) {
+        pcap_write(fd, out, (uint32_t)rl);
+        printf("[3] pcap radiotap_len=%d ", rl);
+        FILE *f = fopen(tmp, "rb");
+        long sz = 0;
+        if (f) { fseek(f, 0, SEEK_END); sz = ftell(f); fclose(f); }
+        printf("file=%ld bytes %s\n", sz, (sz > 24) ? "OK" : "FAIL");
+        if (sz <= 24) fails++;
+    } else {
+        puts("[3] pcap FAIL"); fails++;
+    }
+
+    printf("[%s] selftest\n", fails ? "FAIL" : "PASS");
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { usage(); return 1; }
+    if (!strcmp(argv[1], "selftest")) return cmd_selftest();
     rtl_dev *d = rtl_open();
     if (!d) return 2;
 

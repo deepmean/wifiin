@@ -85,6 +85,17 @@ size_t frame_beacon(uint8_t *buf, const uint8_t bssid[6], const char *ssid, int 
 size_t frame_probe_req(uint8_t *buf, const char *ssid);
 
 /* rx.c / pcap.c */
+typedef struct {
+    uint16_t pkt_len;
+    uint8_t  drvinfo_sz;
+    uint8_t  shift_sz;
+    uint8_t  crc_err;
+    uint8_t  icv_err;
+    uint8_t  qos;
+    uint8_t  physt;
+} rx_info_t;
+
+int  rtl_rx_parse(const uint8_t *buf, int len, rx_info_t *out, int *frame_off);
 int  rtl_monitor(rtl_dev *d, const char *pcap_path, int seconds);
 void radiotap_write(uint8_t *buf, int *len, int channel, int flags);
 int  pcap_open_file(const char *path, uint32_t linktype);
