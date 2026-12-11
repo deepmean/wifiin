@@ -334,6 +334,25 @@ def main():
                   % (rd(dev, 0x0000, 4), rd(dev, REG_SYS_FUNC_EN, 2), rd(dev, REG_SYS_CFG, 4)))
             health(dev, "powercycle")
 
+        elif stage == "rxdiag":
+            # Hardware RX statistics (REG_RXERR_RPT): proves whether the PHY
+            # detects any PPDU at all. All-zero over several seconds means the
+            # analog front-end produces nothing -- not a filter/DMA problem.
+            names = {0: "OFDM_PPDU", 1: "OFDM_FALSE_ALARM", 2: "OFDM_MPDU_OK",
+                     3: "OFDM_MPDU_FAIL", 4: "CCK_PPDU", 5: "CCK_FALSE_ALARM",
+                     6: "CCK_MPDU_OK", 7: "CCK_MPDU_FAIL", 8: "HT_PPDU",
+                     9: "HT_FALSE_ALARM", 10: "HT_MPDU_TOTAL", 11: "HT_MPDU_OK",
+                     12: "HT_MPDU_FAIL", 15: "RX_FULL_DROP"}
+            for t in (0, 2, 4, 6, 8, 11, 15):
+                wr(dev, 0x0664, 4, (t << 28) | (1 << 27))
+                time.sleep(0.05)
+                a = rd(dev, 0x0664, 4) & 0xFFFFF
+                time.sleep(2.0)
+                b = rd(dev, 0x0664, 4) & 0xFFFFF
+                print("  %-16s %6d -> %6d  %s"
+                      % (names[t], a, b, "+%d" % (b - a) if b != a else "flat"))
+            health(dev, "rxdiag")
+
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             bssid = bytes.fromhex("021122334455")
