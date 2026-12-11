@@ -15,6 +15,7 @@
 
 /* ---- registers (from hal_com_reg.h / rtl8188e_hal.h) ---- */
 #define REG_SYS_CFG          0x00F0
+#define REG_SYS_FUNC_EN      0x0002
 #define REG_CR               0x0100
 #define REG_TXPAUSE          0x0522
 #define REG_EFUSE_CTRL       0x0030
