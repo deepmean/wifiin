@@ -55,6 +55,14 @@ jobs:
           python tools/attack.py --selftest
           if ($LASTEXITCODE -ne 0) { throw "attack frame selftest failed" }
 
+      - name: Doctor asset check (no hardware)
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = 'utf-8'
+          python tools/doctor.py --dry-run
+          if ($LASTEXITCODE -ne 0) { throw "doctor asset check failed" }
+
       - name: Locate binaries
         shell: pwsh
         run: |
