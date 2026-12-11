@@ -38,7 +38,7 @@ int rtl_replay_table(rtl_dev *d, const char *path, int kind)
         int rc = 0;
         switch (kind) {
         case TBL_MAC: rc = rtl_write32(d, a, v); break;
-        case TBL_BB:  rc = rtl_write32(d, 0x800 + a, v); break;
+        case TBL_BB:  rc = rtl_write32(d, a, v); break;   /* 表内地址即 BB 寄存器地址 */
         case TBL_RF:  rc = rtl_write32(d, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF)); break;
         default: rc = -1; break;
         }
@@ -92,6 +92,15 @@ int rtl_bb_enable(rtl_dev *d)
 
 int rtl_set_channel(rtl_dev *d, int ch)
 {
+    uint8_t bw = 0;
+    uint32_t rf = 0;
+    /* PHY_SwChnl8188E: 20MHz -> BWOPMODE |= BIT2, RFMOD.bRFMOD 清 0 */
+    if (rtl_read8(d, 0x0603, &bw)) return -1;
+    if (rtl_write8(d, 0x0603, (uint8_t)(bw | 0x04))) return -1;
+    if (rtl_read32(d, 0x800, &rf)) return -1;
+    if (rtl_write32(d, 0x800, rf & ~0x1u)) return -1;
+    if (rtl_read32(d, 0x900, &rf)) return -1;
+    if (rtl_write32(d, 0x900, rf & ~0x1u)) return -1;
     return rtl_write32(d, BB_LSSI, ((0x18 & 0xFF) << 20) | (ch & 0xFFF));
 }
 

@@ -71,7 +71,7 @@ def replay(dev, path, kind):
             if kind == "mac":
                 wr(dev, a, 4, v)
             elif kind == "bb":
-                wr(dev, 0x800 + a, 4, v)
+                wr(dev, a, 4, v)          # 表里的地址就是 BB 寄存器地址(0x800-0xFFF)，直接写
             elif kind == "rf":
                 wr(dev, BB_LSSI, 4, ((a & 0xFF) << 20) | (v & 0xFFFFF))
         except OSError:
@@ -144,9 +144,14 @@ def main():
             health(dev, "rf")
 
         elif stage == "channel":
+            # PHY_SwChnl8188E (20MHz): BWOPMODE |= BIT2, 清 RFMOD.bRFMOD
+            wrb(dev, 0x0603, rdb(dev, 0x0603) | 0x04)          # BW_OPMODE_20MHZ
+            wr(dev, 0x800, 4, rd(dev, 0x800, 4) & ~0x1)        # rFPGA0_RFMOD bRFMOD=0
+            wr(dev, 0x900, 4, rd(dev, 0x900, 4) & ~0x1)        # rFPGA1_RFMOD bRFMOD=0
             wr(dev, BB_LSSI, 4, ((RF_CHNLBW & 0xFF) << 20) | (ch & 0xFFF))
             time.sleep(0.01)
-            print("  RF_CHNLBW=%d" % ch)
+            print("  RF_CHNLBW=%d  BWOPMODE=0x%02X RFMOD0=0x%08X"
+                  % (ch, rdb(dev, 0x0603), rd(dev, 0x800, 4) & 0xF))
             health(dev, "channel")
 
         elif stage == "rxset":
