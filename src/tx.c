@@ -13,29 +13,35 @@
  *
  * For monitor-style injection we always use FS|LS, CRC on, no aggregation.
  */
+/*
+ * 对齐 rtl8188eu_xmit.c:
+ *   txdw0 |= OWN|FSG|LSG;
+ *   txdw0 |= ((TXDESC_SIZE+OFFSET_SZ) << OFFSET_SHT) & 0x00ff0000;
+ *   txdw0 |= len;
+ *   txdw1 |= (QSLT_MGNT << QSEL_SHT)  , QSEL_SHT = 8
+ *   txdw3 |= 8 << 28
+ *   txdw4 |= BIT(7)|BIT(8)
+ *   txdw7[15:0] = XOR of 16 halfwords (USB 口会丢弃校验错误的描述符)
+ */
 void rtl_txdesc_init(tx_desc_t *desc, uint16_t len, uint8_t qsel,
                      uint8_t rate, int use_rts)
 {
     memset(desc, 0, sizeof(*desc));
 
-    uint32_t dw0 = (1u << 31)          /* OWN */
-                 | (1u << 30)          /* FS  */
-                 | (1u << 29)          /* LS  */
-                 | (len & 0xFFFF);     /* PKT_SIZE */
-    desc->txdw[0] = dw0;
-
-    /* txdw1: queue select in [20:16], MACID 0 in [4:0] */
-    desc->txdw[1] = ((uint32_t)(qsel & 0x1F) << 16);
-
-    /* txdw4: RTS enable + RTS rate */
-    desc->txdw[4] = use_rts ? (1u << 31) | (uint32_t)(rate & 0x1F) : 0;
-
-    /* txdw5: data rate index in [31:24] */
+    desc->txdw[0] = (1u << 31) | (1u << 30) | (1u << 29)
+                  | (uint32_t)((TXDESC_SIZE << 16) & 0x00FF0000)
+                  | (len & 0xFFFF);
+    desc->txdw[1] = ((uint32_t)(qsel & 0x1F) << 8);
+    desc->txdw[3] = (8u << 28);
+    desc->txdw[4] = 0x00000180u;                 /* BIT7 | BIT8 */
+    if (use_rts) desc->txdw[4] |= (1u << 31);
     desc->txdw[5] = ((uint32_t)(rate & 0xFF) << 24);
 
-    /* txdw6/txdw7: aggregation + security off */
-    desc->txdw[6] = 0;
-    desc->txdw[7] = 0;
+    /* checksum over 16 halfwords */
+    uint16_t *h = (uint16_t *)desc->txdw;
+    uint16_t cs = 0;
+    for (int i = 0; i < 16; i++) cs ^= h[i];
+    desc->txdw[7] = (desc->txdw[7] & 0xFFFF0000u) | cs;
 }
 
 int rtl_send_frame(rtl_dev *d, const uint8_t *frame, uint16_t len,
@@ -48,4 +54,3 @@ int rtl_send_frame(rtl_dev *d, const uint8_t *frame, uint16_t len,
     memcpy(buf + TXDESC_SIZE, frame, len);
     return rtl_bulk_out(d, buf, TXDESC_SIZE + len, 500);
 }
-

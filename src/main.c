@@ -10,6 +10,8 @@ static void usage(void)
          "  wifiin reg <hex>                  读 32-bit 寄存器\n"
          "  wifiin fw <rtl8188eufw.bin>       下载固件\n"
          "  wifiin init <poweron.bin>         回放上电序列表\n"
+         "  wifiin bringup <tables_dir> <fw.bin> <ch>   完整初始化（上电/队列/固件/MAC/BB/RF/信道）\n"
+         "  wifiin tx <ch>                    发 10 个 WifiIn-Test 信标\n"
          "  wifiin mon <out.pcap> [sec]       监听模式抓包 (radiotap)\n"
          "  wifiin deauth <bssid> <sta> [n]   注入 deauth 帧\n"
          "  wifiin beacon <bssid> <ssid> <ch> 注入 beacon 帧\n"
@@ -55,6 +57,21 @@ int main(int argc, char **argv)
 
     } else if (!strcmp(argv[1], "init") && argc >= 3) {
         rc = rtl_replay_pwrseq(d, argv[2]) ? 7 : 0;
+
+    } else if (!strcmp(argv[1], "bringup") && argc >= 5) {
+        rc = rtl_bringup(d, argv[2], argv[3], atoi(argv[4])) ? 8 : 0;
+
+    } else if (!strcmp(argv[1], "tx") && argc >= 3) {
+        int ch = atoi(argv[2]);
+        uint8_t f[512];
+        uint8_t bssid[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+        size_t len = frame_beacon(f, bssid, "WifiIn-Test", ch);
+        int ok = 0;
+        for (int i = 0; i < 10; i++) {
+            if (rtl_send_frame(d, f, (uint16_t)len, 0x12, 0, 0) < 0) break;
+            ok++;
+        }
+        printf("[tx] %d/10 frames sent\n", ok);
 
     } else if (!strcmp(argv[1], "mon") && argc >= 3) {
         int sec = (argc >= 4) ? atoi(argv[3]) : 30;

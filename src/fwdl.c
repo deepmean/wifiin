@@ -30,6 +30,7 @@ static int fwdl_enable(rtl_dev *d, int enable)
 }
 
 #define MAX_REG_BLOCK_SIZE 196
+#define FW_HEADER_SIZE     32    /* vendor header at the head of rtl8188eufw.bin */
 
 /*
  * 实机验证 + 源码对照结论（_PageWrite / _WriteFW）：
@@ -111,7 +112,11 @@ int rtl_fw_download(rtl_dev *d, const char *path)
     if (fread(img, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(img); return -1; }
     fclose(f);
 
-    printf("[fw] image %ld bytes\n", sz);
+    if (sz <= FW_HEADER_SIZE) { fclose(f); free(img); return -1; }
+    /* 前 32 字节是厂商头，必须跳过（rtl8188e_hal_init.c: pFirmwareBuf + 32） */
+    memmove(img, img + FW_HEADER_SIZE, (size_t)sz - FW_HEADER_SIZE);
+    sz -= FW_HEADER_SIZE;
+    printf("[fw] payload %ld bytes (stripped %d-byte header)\n", sz, FW_HEADER_SIZE);
 
     uint8_t mcu;
     if (rtl_read8(d, REG_MCUFWDL, &mcu) == 0 && (mcu & RAM_DL_SEL)) {

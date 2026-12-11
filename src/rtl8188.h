@@ -15,17 +15,27 @@
 
 /* ---- registers (from hal_com_reg.h / rtl8188e_hal.h) ---- */
 #define REG_SYS_CFG          0x00F0
+#define REG_CR               0x0100
+#define REG_TXPAUSE          0x0522
 #define REG_EFUSE_CTRL       0x0030
 #define REG_EFUSE_TEST       0x0034
 #define REG_MCUFWDL          0x0080
 #define REG_MCUFWDL_ROM_DLEN 0x0084
 #define FW_8188E_START_ADDRESS 0x1000
-#define FWDL_CHKSUM_RPT      (1u << 6)
+#define FWDL_CHKSUM_RPT      (1u << 2)   /* FWDL_ChkSum_rpt = BIT(2) */
 #define RAM_DL_SEL           (1u << 7)
 
 /* ---- descriptor sizes ---- */
 #define TXDESC_SIZE          32     /* 8188E: 8 dwords */
 #define RXDESC_SIZE          24     /* struct recv_stat: 6 dwords on 8188E */
+
+#define BB_LSSI              0x840
+
+/* table kinds for replay */
+#define TBL_MAC              0
+#define TBL_BB               1
+#define TBL_RF               2
+#define TBL_PWRSEQ           3
 
 typedef struct { uint32_t txdw[TXDESC_SIZE / 4]; } tx_desc_t;
 typedef struct { uint32_t rxdw[RXDESC_SIZE / 4]; } rx_desc_t;
@@ -52,6 +62,15 @@ int rtl_fw_ready(rtl_dev *d);
 
 /* init_seq.c */
 int rtl_replay_pwrseq(rtl_dev *d, const char *path);
+
+/* phy8188e.c */
+int rtl_replay_table(rtl_dev *d, const char *path, int kind);
+int rtl_init_power(rtl_dev *d, const char *poweron_bin);
+int rtl_init_queues(rtl_dev *d);
+int rtl_bb_enable(rtl_dev *d);
+int rtl_set_channel(rtl_dev *d, int ch);
+int rtl_rxset(rtl_dev *d);
+int rtl_bringup(rtl_dev *d, const char *tdir, const char *fwpath, int ch);
 
 /* tx.c */
 void rtl_txdesc_init(tx_desc_t *desc, uint16_t frame_len, uint8_t qsel,
