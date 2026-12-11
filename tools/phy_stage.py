@@ -88,7 +88,9 @@ def replay(dev, path, kind):
             if cmd != 0x01:
                 continue
             r = base + off
-            wr(dev, r, 4, (rd(dev, r, 4) & ~msk) | (val & msk))
+            # vendor HalPwrSeqCmdParsing uses 8-bit read-modify-write at the byte offset
+            cur = rdb(dev, r)
+            wrb(dev, r, (cur & ~msk) | (val & msk))
         return 0
     n = len(data) // 8
     fails = 0

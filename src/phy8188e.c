@@ -23,9 +23,11 @@ int rtl_replay_table(rtl_dev *d, const char *path, int kind)
         while (fread(rec, sizeof(rec), 1, f) == 1) {
             uint32_t base = rec[0], off = rec[1], msk = rec[2], val = rec[3], cmd = rec[4];
             if (cmd != 0x01) continue;
-            uint32_t reg = base + off, cur = 0;
-            if (rtl_read32(d, reg, &cur)) { fclose(f); return -1; }
-            if (rtl_write32(d, reg, (cur & ~msk) | (val & msk))) { fclose(f); return -1; }
+            uint32_t reg = base + off;
+            uint8_t cur = 0;
+            /* vendor HalPwrSeqCmdParsing: 8-bit read-modify-write at the byte offset */
+            if (rtl_read8(d, reg, &cur)) { fclose(f); return -1; }
+            if (rtl_write8(d, reg, (uint8_t)((cur & ~msk) | (val & msk)))) { fclose(f); return -1; }
         }
         fclose(f);
         return 0;
@@ -37,8 +39,8 @@ int rtl_replay_table(rtl_dev *d, const char *path, int kind)
         uint32_t a = pair[0], v = pair[1];
         int rc = 0;
         switch (kind) {
-        case TBL_MAC: rc = rtl_write8(d, a, (uint8_t)(v & 0xFF)); break;  /* 厂商按字节写 */
-        case TBL_BB:  rc = rtl_write32(d, a, v); break;   /* 表内地址�?BB 寄存器地址 */
+        case TBL_MAC: rc = rtl_write8(d, a, (uint8_t)(v & 0xFF)); break;  /* 鍘傚晢鎸夊瓧鑺傚啓 */
+        case TBL_BB:  rc = rtl_write32(d, a, v); break;   /* 琛ㄥ唴鍦板潃鍗?BB 瀵勫瓨鍣ㄥ湴鍧� */
         case TBL_RF:  rc = rtl_write32(d, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF)); break;
         default: rc = -1; break;
         }
@@ -94,7 +96,7 @@ int rtl_set_channel(rtl_dev *d, int ch)
 {
     uint8_t bw = 0;
     uint32_t rf = 0;
-    /* PHY_SwChnl8188E: 20MHz -> BWOPMODE |= BIT2, RFMOD.bRFMOD �?0 */
+    /* PHY_SwChnl8188E: 20MHz -> BWOPMODE |= BIT2, RFMOD.bRFMOD 娓?0 */
     if (rtl_read8(d, 0x0603, &bw)) return -1;
     if (rtl_write8(d, 0x0603, (uint8_t)(bw | 0x04))) return -1;
     if (rtl_read32(d, 0x800, &rf)) return -1;
