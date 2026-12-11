@@ -147,14 +147,36 @@ def read32(dev, reg):
     return struct.unpack("<I", raw)[0], 0
 
 
-def bulk_out(dev, data, ep=0x02, timeout_ms=500):
-    """同步 bulk 写；WinUSB 需要 overlapped，这里用超时轮询简化"""
+def bulk_out(dev, data, ep=0x02, timeout_ms=2000):
+    """bulk 写：句柄是 OVERLAPPED 打开的，必须传 OVERLAPPED，否则会无界阻塞"""
     h, wu = dev
     buf = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
-    sent = ctypes.c_ulong(0)
-    ok = winusb.WinUsb_WritePipe(wu, ep, buf, len(data), ctypes.byref(sent), None)
-    if not ok:
+    ev = kernel32.CreateEventW(None, True, False, None)
+    if not ev:
         return None, ctypes.get_last_error()
+    ov = OVERLAPPED()
+    ov.hEvent = ev
+    sent = ctypes.c_ulong(0)
+
+    ok = winusb.WinUsb_WritePipe(wu, ep, ctypes.byref(buf), len(data),
+                                 ctypes.byref(sent), ctypes.byref(ov))
+    if not ok:
+        err = ctypes.get_last_error()
+        if err != 997:
+            kernel32.CloseHandle(ev)
+            return None, err
+        if kernel32.WaitForSingleObject(ev, timeout_ms) != 0:
+            kernel32.CancelIoEx(h, ctypes.byref(ov))
+            kernel32.WaitForSingleObject(ev, 200)
+            kernel32.CloseHandle(ev)
+            return None, 1460
+        if not kernel32.GetOverlappedResult(h, ctypes.byref(ov),
+                                            ctypes.byref(sent), False):
+            err = ctypes.get_last_error()
+            kernel32.CloseHandle(ev)
+            return None, err
+
+    kernel32.CloseHandle(ev)
     return sent.value, 0
 
 

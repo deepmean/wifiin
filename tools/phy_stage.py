@@ -15,6 +15,7 @@ from winusb_probe import open_device, control, bulk_out, DEVICE_PATH
 REG_SYS_CFG = 0x00F0
 REG_MCUFWDL = 0x0080
 REG_SYS_FUNC_EN = 0x0002
+REG_CR = 0x0100
 REG_TXPAUSE = 0x0522
 BB_LSSI = 0x840
 RF_CHNLBW = 0x18
@@ -120,6 +121,31 @@ def main():
         time.sleep(0.01)
         print("  REG_CR=0x%04X" % rd16(dev, 0x0100))
         health(dev, "reg_cr")
+
+    elif stage == "mac":
+        pass
+
+    elif stage == "queues":
+        # 对齐 _InitQueueReservedPage / _InitTxBufferBoundary / _InitPageBoundary
+        wr16(dev, 0x0214, 0x0000)          # REG_RQPN_NPQ
+        wr16(dev, 0x0214, 0x000D)
+        wr32(dev, 0x0200, 0x808E000D)      # REG_RQPN
+        for reg in (0x0424, 0x0425, 0x045D, 0x0114):
+            _, e = control(dev, 0x40, reg, 1, bytes([0xAA]))   # TX_PAGE_BOUNDARY_88E
+            if e:
+                print("  [warn] bndy 0x%03X err=%s" % (reg, e))
+        _, e = control(dev, 0x40, 0x0209, 1, bytes([0xAA]))    # REG_TDECTRL+1
+        wr16(dev, 0x0116, 0x23FF)          # REG_TRXFF_BNDY+2 = MAX_RX_DMA_BUFFER_SIZE_88E-1
+        _, e = control(dev, 0x40, 0x0104, 1, bytes([0x00]))    # REG_PBP = 128/128
+        # _InitQueuePriority：单 bulk-out EP，六个队列全部映射 QUEUE_HIGH(3)
+        t = rd16(dev, 0x010C)
+        wr16(dev, 0x010C, (t & 0x0007) | 0xFFF0)               # REG_TRXDMA_CTRL
+        # REG_CR：NETTYPE = NT_LINK_AP
+        cr = rd32(dev, REG_CR)
+        wr32(dev, REG_CR, (cr & ~0x00030000) | 0x00010000)
+        wr16(dev, REG_TXPAUSE, 0x0000)                          # 打开 TX
+        print("  queues/page/boundary + TRXDMA_CTRL=0x%04X 已写入" % rd16(dev, 0x010C))
+        health(dev, "queues")
 
     elif stage == "mac":
         print("[stage] mac      逐条写入 90 条", flush=True)
