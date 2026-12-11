@@ -297,6 +297,43 @@ def main():
             print("  misc02 done: RCR/RRSR/SIFS/EDCA/RL/MACTXEN+MACRXEN")
             health(dev, "misc02")
 
+        elif stage == "powercycle":
+            # vendor card_disable_flow then card_enable_flow (USB entries only)
+            def rmw(reg, msk, val):
+                cur = rdb(dev, reg)
+                wrb(dev, reg, (cur & ~msk) | (val & msk))
+
+            # ACT -> CARDEMU
+            rmw(0x001F, 0xFF, 0x00)          # RF off
+            rmw(0x0023, 0x10, 0x10)
+            rmw(0x0005, 0x02, 0x02)
+            time.sleep(0.02)
+            # CARDEMU -> CARDDIS
+            rmw(0x0026, 0x80, 0x80)
+            rmw(0x0005, 0x18, 0x08)
+            rmw(0x0007, 0xFF, 0x00)
+            rmw(0x0041, 0x10, 0x00)
+            rmw(0xFE10, 0x10, 0x10)
+            time.sleep(0.05)
+            print("  powered down: SYS_ISO=0x%08X FUNC_EN=0x%04X"
+                  % (rd(dev, 0x0000, 4), rd(dev, REG_SYS_FUNC_EN, 2)))
+            # CARDDIS -> CARDEMU
+            rmw(0x0005, 0x18, 0x00)
+            time.sleep(0.02)
+            # CARDEMU -> ACT
+            time.sleep(0.01)
+            rmw(0x0002, 0x03, 0x00)
+            rmw(0x0026, 0x80, 0x80)
+            rmw(0x0005, 0x80, 0x00)
+            rmw(0x0005, 0x18, 0x00)
+            rmw(0x0005, 0x01, 0x01)
+            time.sleep(0.02)
+            rmw(0x0023, 0x10, 0x00)
+            time.sleep(0.02)
+            print("  powered up  : SYS_ISO=0x%08X FUNC_EN=0x%04X SYS_CFG=0x%08X"
+                  % (rd(dev, 0x0000, 4), rd(dev, REG_SYS_FUNC_EN, 2), rd(dev, REG_SYS_CFG, 4)))
+            health(dev, "powercycle")
+
         elif stage == "tx":
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             bssid = bytes.fromhex("021122334455")
