@@ -53,7 +53,7 @@ def health(dev, tag):
     return v
 
 
-def replay(dev, path, kind):
+def replay(dev, path, kind, verbose=False):
     data = Path(path).read_bytes()
     if kind == "pwrseq":
         # 20 字节记录: base, offset, msk, value, cmd
@@ -70,15 +70,27 @@ def replay(dev, path, kind):
         return applied
 
     n = len(data) // 8
+    fails = []
     for i in range(n):
         a, v = struct.unpack_from("<2I", data, i * 8)
-        if kind == "mac":
-            wr32(dev, a, v)
-        elif kind == "bb":
-            wr32(dev, 0x800 + a, v)
-        elif kind == "rf":
-            wr32(dev, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF))
-    return n
+        if verbose:
+            print("    [%3d/%d] %-3s 0x%03X <= 0x%08X" % (i + 1, n, kind, a, v), flush=True)
+        try:
+            if kind == "mac":
+                wr32(dev, a, v)
+            elif kind == "bb":
+                wr32(dev, 0x800 + a, v)
+            elif kind == "rf":
+                wr32(dev, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF))
+        except OSError as ex:
+            fails.append((a, v, str(ex)))
+            if verbose:
+                print("      !! 跳过: %s" % ex, flush=True)
+    if fails:
+        print("  [warn] %s 有 %d 条写入超时，已跳过:" % (kind, len(fails)), flush=True)
+        for a, v, e in fails[:10]:
+            print("        0x%03X <= 0x%08X  (%s)" % (a, v, e), flush=True)
+    return n - len(fails)
 
 
 def main():
@@ -102,7 +114,8 @@ def main():
         health(dev, "poweron")
 
     elif stage == "mac":
-        print("[stage] mac      %d 条" % replay(dev, tdir / "mac_reg.bin", "mac"))
+        print("[stage] mac      逐条写入 90 条", flush=True)
+        print("[stage] mac      %d 条" % replay(dev, tdir / "mac_reg.bin", "mac", verbose=True))
         health(dev, "mac")
 
     elif stage == "bb":
