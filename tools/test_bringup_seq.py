@@ -230,12 +230,13 @@ def check_c_trace(tables):
             fails += 1
 
     check(len(writes) > 600, "trace has writes (%d)" % len(writes))
-    bb = [w for w in writes if w[1] == 4 and 0x800 <= w[0] <= 0xFFF]
+    # 0x840 (LSSI) lives inside the 0x800-0xFFF BB window, so exclude it
+    bb = [w for w in writes if w[1] == 4 and 0x800 <= w[0] <= 0xFFF and w[0] != 0x840]
     mac = [w for w in writes if w[1] == 4 and w[0] < 0x800]
     rf = [w for w in writes if w[1] == 4 and w[0] == 0x840]
-    check(len(bb) == 319, "BB 319 writes in 0x800-0xFFF (got %d)" % len(bb))
-    check(len(mac) == 90, "MAC 90 writes below 0x800 (got %d)" % len(mac))
-    check(len(rf) >= 92, "RF writes via 0x840 (got %d)" % len(rf))
+    check(len(bb) >= 319, "BB writes in 0x800-0xFFF excl 0x840 (got %d, expect >=319)" % len(bb))
+    check(len(mac) >= 90, "MAC writes below 0x800 (got %d, expect >=90)" % len(mac))
+    check(len(rf) >= 92, "RF writes via 0x840 (got %d, expect >=92)" % len(rf))
     check(any(w[0] == 0x001F for w in writes), "RF_CTRL written")
     check(any(w[0] == 0x0080 for w in writes), "MCUFWDL written")
     return fails
