@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+build/
+*.pcap
+*.22000
+selftest.pcap
+selftest.22000
