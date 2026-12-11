@@ -177,6 +177,8 @@ def main():
     check(any(o[1] == 0x0080 and (int.from_bytes(o[3], "little") & 0x04) for o in ctrl_w),
           "checksum-reset bit (BIT2) written to MCUFWDL")
 
+    fails += check_iqk_selftest()
+
     print("[%s] bring-up sequence regression" % ("PASS" if fails == 0 else "FAIL"))
     fails += check_c_trace(tables)
 
@@ -184,10 +186,34 @@ def main():
     return 0 if fails == 0 else 1
 
 
+def check_iqk_selftest():
+    """Run tools/iqk.py --selftest (offline, fake device, no hardware)."""
+    print("[8] iqk selftest")
+    script = HERE / "iqk.py"
+    if not script.exists():
+        print("  FAIL  tools/iqk.py missing")
+        return 1
+    try:
+        r = subprocess.run([sys.executable, str(script), "1", "--selftest"],
+                           capture_output=True, text=True, timeout=300, cwd=str(HERE))
+    except Exception as e:
+        print("  FAIL  cannot run iqk.py: %s" % e)
+        return 1
+    out = r.stdout or ""
+    if r.returncode != 0 or "[PASS] iqk selftest" not in out:
+        print("  FAIL  iqk.py --selftest exited %d" % r.returncode)
+        print(out[-3000:])
+        print((r.stderr or "")[-1000:])
+        return 1
+    n = len([l for l in out.splitlines() if l.strip().startswith("OK")])
+    print("  OK    iqk.py --selftest passed (%d checks)" % n)
+    return 0
+
+
 def check_c_trace(tables):
     """Run the real binary in dry-run mode and apply the same address invariants."""
     exe = os.environ.get("WIFIIN_EXE")
-    print("[8] C dry-run trace")
+    print("[9] C dry-run trace")
     if not exe or not Path(exe).exists():
         print("  SKIP  WIFIIN_EXE not set")
         return 0

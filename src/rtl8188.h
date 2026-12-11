@@ -35,6 +35,30 @@ extern int rtl_dry_run;
 
 #define BB_LSSI              0x840
 
+/* ---- MAC page bookkeeping (ref/rtl8188eus/include/rtl8188e_hal.h) ----
+ * The previous values came from ref/rtl8188eu-classic (TX page boundary
+ * 0xAA, LLT last entry 176, RX boundary 0x23FF); the newer reference driver
+ * reserves a full 8-page beacon area and a 10 KB RX FIFO:
+ *   RX_DMA_SIZE_88E          0x2800  (:114, CONFIG_USB_HCI)
+ *   RX_DMA_RESERVD_FW_FEATURE 0x200  (:125)
+ *   MAX_RX_DMA_BUFFER_SIZE   0x2600  (:127)
+ *   TOTAL_PAGE_NUMBER_88E    0xAF    (:152, 0xB0 - 1)
+ *   TX_TOTAL_PAGE_NUMBER     0xA7    (:156, minus BCNQ 8 and WOWLAN 0)
+ *   TX_PAGE_BOUNDARY         0xA8    (:157)
+ *   LAST_ENTRY_OF_TX_PKT_BUFFER_8188E 175  (hal_com_reg.h:1815)
+ */
+#define RTL_RX_DMA_SIZE            0x2800u
+#define RTL_RX_DMA_RESERVED_FW     0x200u
+#define RTL_MAX_RX_DMA_BUFFER_SIZE (RTL_RX_DMA_SIZE - RTL_RX_DMA_RESERVED_FW)
+#define RTL_RX_PAGE_BOUNDARY       (RTL_MAX_RX_DMA_BUFFER_SIZE - 1)   /* 0x25FF */
+#define RTL_TOTAL_PAGE_NUMBER      0xAFu
+#define RTL_BCNQ_PAGE_NUM          0x08u
+#define RTL_WOWLAN_PAGE_NUM        0x00u
+#define RTL_TX_TOTAL_PAGE_NUMBER   (RTL_TOTAL_PAGE_NUMBER - RTL_BCNQ_PAGE_NUM \
+                                    - RTL_WOWLAN_PAGE_NUM)            /* 0xA7 */
+#define RTL_TX_PAGE_BOUNDARY       (RTL_TX_TOTAL_PAGE_NUMBER + 1)     /* 0xA8 */
+#define RTL_LLT_LAST_TX_ENTRY      175
+
 /* table kinds for replay */
 #define TBL_MAC              0
 #define TBL_BB               1
@@ -73,8 +97,19 @@ int rtl_init_power(rtl_dev *d, const char *poweron_bin);
 int rtl_init_queues(rtl_dev *d);
 int rtl_bb_enable(rtl_dev *d);
 int rtl_set_channel(rtl_dev *d, int ch);
+int rtl_bbturnon(rtl_dev *d);
 int rtl_rxset(rtl_dev *d);
+int rtl_init_llt(rtl_dev *d);
+int rtl_rfpath(rtl_dev *d);
+int rtl_lck(rtl_dev *d, int ch);
 int rtl_bringup(rtl_dev *d, const char *tdir, const char *fwpath, int ch);
+
+/* vendor_init.c -- vendor-exact MAC bookkeeping block */
+int rtl_vendor_llt(rtl_dev *d, uint32_t bndy);
+int rtl_vendor_bookkeeping(rtl_dev *d, int ch, const char *tdir);
+
+/* iqk8188e.c */
+int rtl_iqk(rtl_dev *d, int ch);
 
 /* tx.c */
 void rtl_txdesc_init(tx_desc_t *desc, uint16_t frame_len, uint8_t qsel,

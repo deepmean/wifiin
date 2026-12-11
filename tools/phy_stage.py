@@ -2,7 +2,8 @@
 """RTL8188EUS staged bring-up (Windows/WinUSB). ASCII only.
 
 usage: phy_stage.py <stage> <tables_dir> [channel]
-stages: probe poweron queues mac bb rf channel rxset tx
+stages: probe poweron queues mac bb rf channel bbturnon bookkeep llt rxset
+        misc02 tail papply cal rfpath tx
 """
 import struct
 import sys
@@ -19,8 +20,91 @@ REG_TXPAUSE = 0x0522
 BB_LSSI = 0x840
 RF_CHNLBW = 0x18
 REG_LLT_INIT = 0x01E0
-LLT_LAST_TX_ENTRY = 176
-TX_PAGE_BNDY = 0xAA
+
+# ---------------------------------------------------------------------------
+# MAC bookkeeping constants -- vendor truth, ref/rtl8188eus
+# ---------------------------------------------------------------------------
+# include/rtl8188e_hal.h:114,125,127 (CONFIG_USB_HCI)
+RX_DMA_SIZE = 0x2800
+RX_DMA_RESERVD_FW_FEATURE = 0x200
+MAX_RX_DMA_BUFFER_SIZE = RX_DMA_SIZE - RX_DMA_RESERVD_FW_FEATURE
+# _InitPageBoundary(): rxff_bndy = MAX_RX_DMA_BUFFER_SIZE - 1 -> REG_TRXFF_BNDY+2
+RX_PAGE_BOUNDARY = MAX_RX_DMA_BUFFER_SIZE - 1                # 0x25FF
+
+# include/rtl8188e_hal.h:136,143,152,156,157 (USB build, CONFIG_WOWLAN off)
+TOTAL_PAGE_NUMBER = 0xB0 - 1                                 # 0xAF
+BCNQ_PAGE_NUM = 0x08
+WOWLAN_PAGE_NUM = 0x00
+TX_TOTAL_PAGE_NUMBER = TOTAL_PAGE_NUMBER - BCNQ_PAGE_NUM - WOWLAN_PAGE_NUM
+TX_PAGE_BOUNDARY = TX_TOTAL_PAGE_NUMBER + 1                  # 0xA8
+TX_PAGE_BNDY = TX_PAGE_BOUNDARY                              # back-compat name
+
+# include/hal_com_reg.h:1815  LAST_ENTRY_OF_TX_PKT_BUFFER_8188E
+LLT_LAST_TX_ENTRY = 175
+
+# _InitQueueReservedPage(), normal (wifi_spec = 0) branch:
+# ref/rtl8188eu-classic/hal/usb_halinit.c:196-198, the same hard-coded page
+# split the shipping Linux driver uses on this chip.  It is self-consistent
+# with the vendor boundary: 13 + 142 + 13 = 168 = 0xA8 = TX_PAGE_BOUNDARY,
+# so the TX/beacon page split used by InitLLTTable() matches RQPN exactly.
+RQPN_HPQ_PAGES = 0x0D
+RQPN_LPQ_PAGES = 0x00
+RQPN_NPQ_PAGES = 0x0D
+RQPN_PUBQ_PAGES = 0x8E
+RQPN_VALUE = (RQPN_HPQ_PAGES | (RQPN_LPQ_PAGES << 8)
+              | (RQPN_PUBQ_PAGES << 16) | (1 << 31))         # 0x808E000D
+
+# _InitNormalChipTwoOutEpPriority(): this unit has 2 bulk OUT pipes
+# (WinUsb_QueryPipe: 0x02 and 0x03), so OutEpQueueSel = TX_SELE_HQ|TX_SELE_NQ
+# and OutEpNumber = 2.  With wifi_spec = 0: beQ = bkQ = QUEUE_NORMAL(2),
+# viQ = voQ = mgtQ = hiQ = QUEUE_HIGH(3)  ->  REG_TRXDMA_CTRL = 0xFAF0.
+TRXDMA_CTRL_MAPS = ((3 << 14) | (3 << 12) | (2 << 10) | (2 << 8)
+                    | (3 << 6) | (3 << 4))                   # 0xFAF0
+
+# _InitInterrupt(): hal_com_reg.h:1013,1016,1026,1027 / 1053-1056
+HIMR_VALUE = (1 << 29) | (1 << 26) | (1 << 9) | (1 << 8)      # 0x24000300
+HIMRE_VALUE = (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8)     # 0x00000F00
+
+# hal_com_reg.h:1329,1330,1333  _InitNetworkType()
+MASK_NETTYPE = 0x30000
+NETTYPE_LINK_AP = (0x2 & 0x3) << 16                          # 0x20000
+
+# hal_com.h:333,335  InitBeaconParameters_8188e()
+TBTT_PROHIBIT_SETUP_TIME = 0x04
+TBTT_PROHIBIT_HOLD_TIME_STOP_BCN = 0x64
+DRIVER_EARLY_INT_TIME = 0x05
+BCN_DMA_ATIME_INT_TIME = 0x02
+
+# hal_com_reg.h:1422  DROP_DATA_EN
+DROP_DATA_EN = 1 << 9
+
+# registers used by the bookkeeping block
+REG_PBP = 0x0104
+REG_TRXDMA_CTRL = 0x010C
+REG_TRXFF_BNDY = 0x0114
+REG_RQPN = 0x0200
+REG_TXDMA_OFFSET_CHK = 0x020C
+REG_RQPN_NPQ = 0x0214
+REG_HWSEQ_CTRL = 0x0423
+REG_BCNQ_BDNY = 0x0424
+REG_MGQ_BDNY = 0x0425
+REG_WMAC_LBK_BF_HD = 0x045D
+REG_MACID_NO_LINK_0 = 0x0484
+REG_MACID_NO_LINK_1 = 0x0488
+REG_PKT_VO_VI_LIFE_TIME = 0x04C0
+REG_PKT_BE_BK_LIFE_TIME = 0x04C2
+REG_BAR_MODE_CTRL = 0x04CC
+REG_BCNTCFG = 0x0510
+REG_TBTT_PROHIBIT = 0x0540
+REG_BCN_CTRL = 0x0550
+REG_DRVERLYINT = 0x0558
+REG_BCNDMATIM = 0x0559
+REG_RX_DRVINFO_SZ = 0x060F
+REG_HIMR = 0x00B0
+REG_HISR = 0x00B4
+REG_HIMRE = 0x00B8
+REG_USB_SPECIAL_OPTION = 0xFE55
+REG_TDECTRL = 0x0208
 
 
 def llt_write(dev, addr, data):
@@ -35,7 +119,15 @@ def llt_write(dev, addr, data):
 
 
 def init_llt(dev, bndy=TX_PAGE_BNDY):
-    """InitLLTTable: ring for TX pages then RX pages (vendor order)"""
+    """InitLLTTable(Adapter, txpktbuf_bndy)
+
+    ref/rtl8188eus/hal/rtl8188e/rtl8188e_hal_init.c:2860-2900:
+      for i in 0 .. bndy-2        : _LLTWrite(i, i+1)
+      _LLTWrite(bndy-1, 0xFF)                      (end of the data ring)
+      for i in bndy .. LAST-1     : _LLTWrite(i, i+1)   (beacon/loopback ring)
+      _LLTWrite(LAST, bndy)                        (close the ring)
+    LAST = LAST_ENTRY_OF_TX_PKT_BUFFER_8188E = 175, not 176 (hal_com_reg.h:1815).
+    """
     for i in range(bndy - 1):
         if llt_write(dev, i, i + 1):
             return -1
@@ -45,6 +137,134 @@ def init_llt(dev, bndy=TX_PAGE_BNDY):
         if llt_write(dev, i, i + 1):
             return -1
     return llt_write(dev, LLT_LAST_TX_ENTRY, bndy)
+
+
+def bookkeep(dev):
+    """Vendor MAC bookkeeping block, in vendor order.
+
+    Sources (ref/rtl8188eus):
+      hal/rtl8188e/usb/usb_halinit.c:304 _InitQueueReservedPage
+      hal/rtl8188e/usb/usb_halinit.c:527 _InitQueuePriority
+      hal/rtl8188e/usb/usb_halinit.c:371 _InitPageBoundary
+      hal/rtl8188e/rtl8188e_hal_init.c:3466 _InitTransferPageSize
+      hal/rtl8188e/usb/usb_halinit.c:352 _InitTxBufferBoundary
+      hal/rtl8188e/rtl8188e_hal_init.c:2860 InitLLTTable
+      hal/rtl8188e/usb/usb_halinit.c:582 _InitDriverInfoSize
+      hal/rtl8188e/usb/usb_halinit.c:258 _InitInterrupt
+      hal/rtl8188e/usb/usb_halinit.c:566 _InitNetworkType
+      hal/rtl8188e/usb/usb_halinit.c:686 _InitBeaconMaxError  (empty body)
+      hal/rtl8188e/rtl8188e_hal_init.c:2585 InitBeaconParameters_8188e
+      hal/rtl8188e/usb/usb_halinit.c:554 _InitHardwareDropIncorrectBulkOut
+      hal/rtl8188e/usb/usb_halinit.c:1511 REG_MACID_NO_LINK_0/1
+      hal/rtl8188e/usb/usb_halinit.c:1522/1523 PKT lifetime (TX_MCAST2UNI)
+      hal/rtl8188e/usb/usb_halinit.c:1562 REG_BAR_MODE_CTRL
+      hal/rtl8188e/usb/usb_halinit.c:1566 REG_HWSEQ_CTRL
+
+    Prints one line per vendor function so a hardware log can be diffed
+    against the vendor source.  Returns a list of (name, detail) skips.
+    """
+    skips = []
+
+    # --- _InitQueueReservedPage -------------------------------------------
+    wrb(dev, REG_RQPN_NPQ, RQPN_NPQ_PAGES)
+    wr(dev, REG_RQPN, 4, RQPN_VALUE)
+    print("  _InitQueueReservedPage  RQPN_NPQ=0x%02X RQPN=0x%08X "
+          "(HPQ=%d LPQ=%d NPQ=%d PUBQ=%d)"
+          % (RQPN_NPQ_PAGES, RQPN_VALUE, RQPN_HPQ_PAGES, RQPN_LPQ_PAGES,
+             RQPN_NPQ_PAGES, RQPN_PUBQ_PAGES))
+
+    # --- _InitQueuePriority (2 bulk OUT pipes, wifi_spec = 0) -------------
+    cur = rd(dev, REG_TRXDMA_CTRL, 2)
+    new = (cur & 0x7) | TRXDMA_CTRL_MAPS
+    wr(dev, REG_TRXDMA_CTRL, 2, new)
+    print("  _InitQueuePriority      TRXDMA_CTRL=0x%04X (was 0x%04X)"
+          % (new, cur))
+
+    # --- _InitPageBoundary ------------------------------------------------
+    wr(dev, REG_TRXFF_BNDY + 2, 2, RX_PAGE_BOUNDARY)
+    print("  _InitPageBoundary       0x%04X=0x%04X (RX end = 0x%X-1)"
+          % (REG_TRXFF_BNDY + 2, RX_PAGE_BOUNDARY, MAX_RX_DMA_BUFFER_SIZE))
+
+    # --- _InitTransferPageSize -------------------------------------------
+    # _PSRX(PBP_128) | _PSTX(PBP_128) = 0x1 | 0x10
+    wrb(dev, REG_PBP, 0x11)
+    print("  _InitTransferPageSize   PBP=0x11 (RX/TX page = 128B)")
+
+    # --- _InitTxBufferBoundary(TX_PAGE_BOUNDARY) ---------------------------
+    for reg in (REG_BCNQ_BDNY, REG_MGQ_BDNY, REG_WMAC_LBK_BF_HD,
+                REG_TRXFF_BNDY, REG_TDECTRL + 1):
+        wrb(dev, reg, TX_PAGE_BOUNDARY)
+    print("  _InitTxBufferBoundary   0x0424/0x0425/0x045D/0x0114/0x0209=0x%02X"
+          % TX_PAGE_BOUNDARY)
+
+    # --- InitLLTTable(TX_PAGE_BOUNDARY) -----------------------------------
+    rc = init_llt(dev, TX_PAGE_BOUNDARY)
+    print("  InitLLTTable(0x%02X)    %s (last entry %d)"
+          % (TX_PAGE_BOUNDARY, "ok" if rc == 0 else "FAILED", LLT_LAST_TX_ENTRY))
+    if rc != 0:
+        skips.append(("InitLLTTable", "poll timeout"))
+
+    # --- _InitDriverInfoSize(DRVINFO_SZ = 4) ------------------------------
+    wrb(dev, REG_RX_DRVINFO_SZ, 4)
+    print("  _InitDriverInfoSize     RX_DRVINFO_SZ=4")
+
+    # --- _InitInterrupt ----------------------------------------------------
+    wr(dev, REG_HISR, 4, 0xFFFFFFFF)         # write-1-to-clear
+    wr(dev, REG_HIMR, 4, HIMR_VALUE)
+    wr(dev, REG_HIMRE, 4, HIMRE_VALUE)
+    # CONFIG_SUPPORT_USB_INT: high speed -> INT_BULK_SEL (BIT4), C2H on bulk EP
+    wrb(dev, REG_USB_SPECIAL_OPTION,
+        rdb(dev, REG_USB_SPECIAL_OPTION) | 0x10)
+    print("  _InitInterrupt          HISR=FFFFFFFF HIMR=0x%08X HIMRE=0x%08X "
+          "USB_SPECIAL_OPTION|=0x10" % (HIMR_VALUE, HIMRE_VALUE))
+
+    # --- _InitNetworkType (NT_LINK_AP) ------------------------------------
+    cur = rd(dev, REG_CR, 4)
+    new = (cur & ~MASK_NETTYPE) | NETTYPE_LINK_AP
+    wr(dev, REG_CR, 4, new)
+    print("  _InitNetworkType        CR32=0x%08X -> 0x%08X (nettype=AP, "
+          "0x0102=0x%02X)" % (cur, new, (new >> 16) & 0xFF))
+
+    # --- InitBeaconParameters_8188e ---------------------------------------
+    wr(dev, REG_BCN_CTRL, 2, 0x1010)
+    wrb(dev, REG_TBTT_PROHIBIT, TBTT_PROHIBIT_SETUP_TIME)
+    wrb(dev, REG_TBTT_PROHIBIT + 1, TBTT_PROHIBIT_HOLD_TIME_STOP_BCN & 0xFF)
+    wrb(dev, REG_TBTT_PROHIBIT + 2,
+        (rdb(dev, REG_TBTT_PROHIBIT + 2) & 0xF0)
+        | (TBTT_PROHIBIT_HOLD_TIME_STOP_BCN >> 8))
+    wrb(dev, REG_DRVERLYINT, DRIVER_EARLY_INT_TIME)
+    wrb(dev, REG_BCNDMATIM, BCN_DMA_ATIME_INT_TIME)
+    wr(dev, REG_BCNTCFG, 2, 0x660F)
+    print("  _InitBeaconParameters   BCN_CTRL=0x1010 TBTT_PROHIBIT=0x%02X/0x%02X "
+          "DRVERLYINT=%d BCNDMATIM=%d BCNTCFG=0x660F"
+          % (TBTT_PROHIBIT_SETUP_TIME, TBTT_PROHIBIT_HOLD_TIME_STOP_BCN,
+             DRIVER_EARLY_INT_TIME, BCN_DMA_ATIME_INT_TIME))
+
+    # --- _InitBeaconMaxError(Adapter, _TRUE): empty body in the vendor tree,
+    #     it has no register access at all.
+    skips.append(("_InitBeaconMaxError",
+                  "vendor body is empty (usb_halinit.c:686-692), no register"))
+
+    # --- _InitHardwareDropIncorrectBulkOut --------------------------------
+    wr(dev, REG_TXDMA_OFFSET_CHK, 4, rd(dev, REG_TXDMA_OFFSET_CHK, 4) | DROP_DATA_EN)
+    print("  _InitHardwareDropIncorrectBulkOut  0x020C |= BIT9")
+
+    # --- REG_MACID_NO_LINK_0/1 --------------------------------------------
+    wr(dev, REG_MACID_NO_LINK_0, 4, 0xFFFFFFFF)
+    wr(dev, REG_MACID_NO_LINK_1, 4, 0xFFFFFFFF)
+    print("  REG_MACID_NO_LINK_0/1   0x0484/0x0488=0xFFFFFFFF")
+
+    # --- CONFIG_TX_MCAST2UNI: packet lifetime 0x0400 (unit 256us) ---------
+    wr(dev, REG_PKT_VO_VI_LIFE_TIME, 2, 0x0400)
+    wr(dev, REG_PKT_BE_BK_LIFE_TIME, 2, 0x0400)
+    print("  PKT_VO_VI/BE_BK_LIFE   0x04C0/0x04C2=0x0400")
+
+    # --- Disable BAR + enable HW sequence number --------------------------
+    wr(dev, REG_BAR_MODE_CTRL, 4, 0x0201FFFF)
+    wrb(dev, REG_HWSEQ_CTRL, 0xFF)
+    print("  BAR_MODE_CTRL/HWSEQ_CTRL  0x04CC=0x0201FFFF 0x0423=0xFF")
+
+    return skips
 
 
 def rd(dev, reg, n):
@@ -138,15 +358,20 @@ def main():
             health(dev, "poweron")
 
         elif stage == "queues":
-            wr(dev, 0x0214, 2, 0x0000)
-            wr(dev, 0x0214, 2, 0x000D)
-            wr(dev, 0x0200, 4, 0x808E000D)
-            for r in (0x0424, 0x0425, 0x045D, 0x0114):
-                wrb(dev, r, 0xAA)               # TX_PAGE_BOUNDARY_88E
-            wrb(dev, 0x0209, 0xAA)              # REG_TDECTRL+1
-            wr(dev, 0x0116, 2, 0x23FF)          # RX page boundary
-            wrb(dev, 0x0104, 0x00)              # REG_PBP 128/128
-            wr(dev, 0x010C, 2, (rd(dev, 0x010C, 2) & 7) | 0xFFF0)
+            # _InitQueueReservedPage / _InitQueuePriority / _InitPageBoundary /
+            # _InitTransferPageSize, the pre-firmware half of the vendor order
+            # (usb_halinit.c:1362-1365).  The post-firmware re-apply with the
+            # same values is the "bookkeep" stage.
+            wrb(dev, REG_RQPN_NPQ, RQPN_NPQ_PAGES)
+            wr(dev, REG_RQPN, 4, RQPN_VALUE)
+            wr(dev, REG_TRXDMA_CTRL, 2,
+               (rd(dev, REG_TRXDMA_CTRL, 2) & 7) | TRXDMA_CTRL_MAPS)
+            wr(dev, REG_TRXFF_BNDY + 2, 2, RX_PAGE_BOUNDARY)
+            wrb(dev, REG_PBP, 0x11)             # _PSRX(PBP_128)|_PSTX(PBP_128)
+            for r in (REG_BCNQ_BDNY, REG_MGQ_BDNY, REG_WMAC_LBK_BF_HD,
+                      REG_TRXFF_BNDY):
+                wrb(dev, r, TX_PAGE_BOUNDARY)
+            wrb(dev, REG_TDECTRL + 1, TX_PAGE_BOUNDARY)
             print("  TRXDMA_CTRL=0x%04X" % rd(dev, 0x010C, 2))
             health(dev, "queues")
 
@@ -187,6 +412,20 @@ def main():
             print("  RF_CHNLBW=%d BWOPMODE=0x%02X" % (ch, rdb(dev, 0x0603)))
             health(dev, "channel")
 
+        elif stage == "bbturnon":
+            # _BBTurnOnBlock (usb_halinit.c:1038-1049): "Set CCK and OFDM Block ON"
+            #   phy_set_bb_reg(rFPGA0_RFMOD(0x800), bCCKEn(0x1000000), 1)
+            #   phy_set_bb_reg(rFPGA0_RFMOD(0x800), bOFDMEn(0x2000000), 1)
+            # tables/bb_phy.bin leaves 0x800 = 0x80040000 (both bits clear), so
+            # without this stage the CCK/OFDM engines stay off: zero PPDU and no
+            # radiation even though the whole digital chain is correct.
+            cur = rd(dev, 0x800, 4)
+            wr(dev, 0x800, 4, cur | 0x1000000 | 0x2000000)
+            now = rd(dev, 0x800, 4)
+            print("  rFPGA0_RFMOD=0x%08X bCCKEn=%d bOFDMEn=%d"
+                  % (now, (now >> 24) & 1, (now >> 25) & 1))
+            health(dev, "bbturnon")
+
         elif stage == "rxset":
             wr(dev, 0x0610, 4, 0x87654321)
             wr(dev, 0x0700, 4, 0x87654321)
@@ -202,7 +441,7 @@ def main():
             wr(dev, 0x06A0, 2, 0xFFFF)
             wr(dev, 0x06A2, 2, 0xFFFF)
             wr(dev, 0x06A4, 2, 0xFFFF)
-            wr(dev, 0x0608, 4, 0x700060CF)                 # vendor ReceiveConfig
+            wr(dev, 0x0608, 4, 0x7000600F)                 # vendor ReceiveConfig, CBSSID_* cleared for monitor
             # USB RX DMA aggregation (working driver: USB_RX_AGG_DMA)
             wrb(dev, 0x010C, rdb(dev, 0x010C) | 0x04)      # RXDMA_AGG_EN = BIT2
             wrb(dev, 0xFE55, rdb(dev, 0xFE55) & ~0x08)     # USB_AGG_EN off
@@ -211,8 +450,15 @@ def main():
             print("  rxset done")
             health(dev, "rxset")
 
+        elif stage == "bookkeep":
+            for name, why in bookkeep(dev):
+                print("  [skip] %-28s %s" % (name, why))
+            health(dev, "bookkeep")
+
         elif stage == "llt":
-            rc = init_llt(dev)
+            # standalone use only; the chain runs InitLLTTable inside
+            # "bookkeep" so that it happens after _InitTxBufferBoundary.
+            rc = init_llt(dev, TX_PAGE_BOUNDARY)
             print("  LLT init: %s" % ("ok" if rc == 0 else "FAILED"))
             health(dev, "llt")
 
@@ -234,11 +480,18 @@ def main():
             health(dev, "tail")
 
         elif stage == "psnap":
-            # 上电后 EFUSE autoload 已把校准功率写进这些寄存器；BB 表会覆盖它们。
+            # After power-on the EFUSE autoload has already put the calibrated
+            # TX power into these registers; the BB tables overwrite them, so
+            # snapshot them here and restore them in the "papply" stage.
             regs = [0xE00, 0xE04, 0xE08, 0xE10, 0xE14, 0xE18, 0xE1C,
                     0x830, 0x834, 0x838, 0x83C, 0x848]
             vals = {("%03X" % r): rd(dev, r, 4) for r in regs}
             (tdir / "txpower.json").write_text(__import__("json").dumps(vals))
+            # binary twin for the C implementation: 8-byte (addr, value) pairs,
+            # same layout as the other tables, replayed by rtl_restore_txpower()
+            with open(tdir / "txpower.bin", "wb") as fh:
+                for r in regs:
+                    fh.write(struct.pack("<2I", r, vals["%03X" % r]))
             print("  txpower snapshot: " + ", ".join("%s=0x%08X" % (k, v) for k, v in vals.items()))
             health(dev, "psnap")
 
@@ -273,14 +526,24 @@ def main():
             health(dev, "cal")
 
         elif stage == "misc02":
-            # --- _InitWMACSetting: RCR without AAP, MAR all-ones ---
-            wr(dev, 0x0608, 4, 0x700060CE)
+            # --- _InitWMACSetting, monitor variant ---
+            # The vendor value 0x700060CE has RCR_CBSSID_BCN (BIT7) and
+            # RCR_CBSSID_DATA (BIT6) set: the MAC then drops every beacon and
+            # probe response whose BSSID does not match a configured one --
+            # i.e. all of them, because we never join a BSS. Clearing those
+            # two bits is what finally makes real 802.11 frames reach DMA
+            # (measured: 524 beacons + 132 probe requests in 15 s on ch1).
+            # AAP (BIT0) is kept so unicast traffic between other stations
+            # (the WPA handshake we want to capture) is seen as well.
+            wr(dev, 0x0608, 4, 0x7000600F)
             wr(dev, 0x0620, 4, 0xFFFFFFFF)
             wr(dev, 0x0624, 4, 0xFFFFFFFF)
             # --- _InitAdaptiveCtrl: RRSR = CCK 1M only, SIFS, retry limit ---
             wr(dev, 0x0440, 4, 0x000FFFF1)
             wr(dev, 0x0428, 2, 0x100A)          # REG_SPEC_SIFS
-            wr(dev, 0x042A, 2, 0x0707)          # REG_RL = _LRL(7)|_SRL(7)
+            # REG_RL = _LRL(RL_VAL_STA)|_SRL(RL_VAL_STA), RL_VAL_STA = 0x30
+            # (hal_com_reg.h:1491) -> 0x3030, not 0x0707
+            wr(dev, 0x042A, 2, 0x3030)
             # --- _InitEDCA ---
             wr(dev, 0x063A, 2, 0x100A)          # REG_MAC_SPEC_SIFS
             wr(dev, 0x0514, 2, 0x100A)          # REG_SIFS_CTX
@@ -290,10 +553,12 @@ def main():
             wr(dev, 0x0508, 4, 0x005EA42B)      # EDCA BE
             wr(dev, 0x050C, 4, 0x0000A44F)      # EDCA BK
             # --- enable MACTXEN/MACRXEN ---
-            wr(dev, REG_CR, 2, (rd(dev, REG_CR, 2) | 0x00C0))
-            # --- no-link MACID ---
-            wr(dev, 0x0484, 4, 0xFFFFFFFF)
-            wr(dev, 0x0488, 4, 0xFFFFFFFF)
+            # vendor: value16 = read16(REG_CR) | (MACTXEN|MACRXEN); then
+            # rtw_write8(REG_CR, value16) -- an 8-bit store, so the write is
+            # w1 at 0x0100 (usb_halinit.c:1458-1460).
+            wrb(dev, REG_CR, rdb(dev, REG_CR) | 0x00C0)
+            # REG_MACID_NO_LINK_0/1 moved to the "bookkeep" stage (vendor
+            # writes them after _InitHardwareDropIncorrectBulkOut).
             print("  misc02 done: RCR/RRSR/SIFS/EDCA/RL/MACTXEN+MACRXEN")
             health(dev, "misc02")
 

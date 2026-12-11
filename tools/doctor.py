@@ -30,7 +30,7 @@ def _find_tables():
 TABLES = _find_tables()
 
 STAGES_PRE_FW = ["poweron", "psnap", "queues"]
-STAGES_POST_FW = ["mac", "bb", "rf", "channel", "llt", "rxset",
+STAGES_POST_FW = ["mac", "bb", "rf", "channel", "bbturnon", "bookkeep", "rxset",
                   "misc02", "papply", "cal", "rfpath"]
 STAGES = STAGES_PRE_FW + STAGES_POST_FW
 
@@ -84,7 +84,7 @@ def dry_run():
     print("[plan] checks after bring-up:")
     print("  * firmware: MCUFWDL must read 0x000300C6 (WINTINI_RDY set)")
     print("  * CR:       must read 0x06FF (MACTXEN|MACRXEN + RSE|CALTMR)")
-    print("  * RCR:      must read 0x700060CE")
+    print("  * RCR:      must read 0x7000600F")
     print("  * RRSR:     must read 0x000FFFF1")
     print("  * RF:       write channel 5, read back 5; restore channel")
     print("  * TX:       bulk OUT 20 frames, count accepted")
@@ -151,7 +151,7 @@ def main():
 
     print("[4] core registers")
     for name, reg, expect in (("CR", 0x0100, 0x06FF),
-                              ("RCR", 0x0608, 0x700060CE),
+                              ("RCR", 0x0608, 0x7000600F),
                               ("RRSR", 0x0440, 0x000FFFF1)):
         val = rd(reg, 2 if reg == 0x0100 else 4) or 0
         record(name, val == expect, "0x%X (expect 0x%X)" % (val, expect))

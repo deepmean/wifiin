@@ -28,10 +28,13 @@ int rtl_replay_pwrseq(rtl_dev *d, const char *path)
         uint32_t reg = c.base + c.offset;
 
         if (c.cmd == PWR_CMD_WRITE) {
-            uint32_t v = 0;
-            if (rtl_read32(d, reg, &v)) { fclose(f); return -1; }
-            v = (v & ~c.msk) | (c.value & c.msk);
-            if (rtl_write32(d, reg, v)) { fclose(f); return -1; }
+            /* vendor HalPwrSeqCmdParsing uses an 8-bit read-modify-write at the
+               byte offset.  A 32-bit RMW here writes 4 bytes starting at
+               base+offset and clobbers SYS_CLKR (handover defect #9). */
+            uint8_t cur = 0;
+            if (rtl_read8(d, reg, &cur)) { fclose(f); return -1; }
+            uint8_t nv = (uint8_t)((cur & ~(uint32_t)c.msk) | (c.value & c.msk));
+            if (rtl_write8(d, reg, nv)) { fclose(f); return -1; }
             applied++;
         } else if (c.cmd == PWR_CMD_POLLING || c.cmd == PWR_CMD_DELAY) {
             continue;   /* 上电序列里的延时/轮询对注入不关键，跳过 */
@@ -41,4 +44,3 @@ int rtl_replay_pwrseq(rtl_dev *d, const char *path)
     printf("[init] %d entries, %d writes applied\n", n, applied);
     return 0;
 }
-

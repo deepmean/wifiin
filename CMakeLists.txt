@@ -14,6 +14,9 @@ add_executable(wifiin
   src/fwdl.c
   src/init_seq.c
   src/phy8188e.c
+  src/txpwr.c
+  src/iqk8188e.c
+  src/vendor_init.c
   src/rx.c
   src/tx.c
   src/frame.c

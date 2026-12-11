@@ -14,7 +14,7 @@
 | WinUSB 接管（自签驱动 + catalog 签名） | ✅ | 设备 `Status: OK`，独占打开 |
 | 固件下载（剥 32B 头 + `BIT(2)` 校验 + `WINTINI_RDY`） | ✅ 间歇 | 成功时 `MCUFWDL=0x000300C6` |
 | 上电序列（8 条，**8 位读改写**） | ✅ | `SYS_ISO` / `SYS_CLKR` 与厂商一致 |
-| 队列 / 页边界 / TRXDMA | ✅ | `RQPN=0x808E000D`、`TRXFF_BNDY=0x23FF` |
+| 队列 / 页边界 / TRXDMA | ✅ | `RQPN=0x808E000D`、`TRXFF_BNDY+2=0x25FF`、`TX页面边界=0xA8`、`PBP=0x11` |
 | MAC 表 90 条（**字节写**） | ✅ | 90/90 无失败 |
 | BB 使能 + 表 191+128 条 | ✅ | 与厂商源数组逐条一致 |
 | RF 表 95 条（含 USB 条件分支） | ✅ | 见 `docs/hw-findings.md` 第 12 节 |

@@ -67,7 +67,28 @@ int rtl_monitor(rtl_dev *d, const char *pcap_path, int seconds)
                     frames++;
                 }
             }
-            off += foff + info.pkt_len;
+
+            /*
+             * Advance exactly like recvbuf2recvframe() does
+             * (ref/rtl8188eus/hal/rtl8188e/usb/usb_ops_linux.c:164-224):
+             * the next sub-packet starts at
+             *   RXDESC_SIZE + drvinfo_sz + shift_sz + pkt_len
+             * rounded up to 128 bytes for RX_AGG_DMA/MIX, 4 for RX_AGG_USB.
+             * foff (= 24 + drvinfo_sz + shift_sz) is relative to the current
+             * sub-packet, so foff + pkt_len is the unrounded sub-packet size.
+             * The old code skipped the rounding, so any aggregated buffer
+             * walked into the middle of the next descriptor.
+             */
+            int total = RXDESC_SIZE + info.drvinfo_sz + info.shift_sz
+                      + info.pkt_len;
+            int step128 = (total + 127) & ~127;
+            int step = step128;
+            if (off + step128 > n) {
+                int step4 = (total + 3) & ~3;
+                if (off + step4 <= n) step = step4;
+            }
+            if (step <= 0) break;
+            off += step;
         }
     }
     printf("[mon] %ld frames written\n", frames);
