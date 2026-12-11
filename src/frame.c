@@ -40,8 +40,7 @@ size_t frame_beacon(uint8_t *b, const uint8_t bssid[6], const char *ssid, int ch
 
     uint8_t *p = b + 36;
     p += put_ssid(p, ssid);
-    p[0] = 1; p[1] = 1; p[2] = (uint8_t)channel; p += 3;   /* DS param */
-    p[0] = 3; p[1] = 1; p[2] = (uint8_t)channel; p += 3;   /* DS param set */
+    p[0] = 3; p[1] = 1; p[2] = (uint8_t)channel; p += 3;   /* DS parameter set (ID 3) */
     static const uint8_t rates[] = {1, 8, 0x82, 0x84, 0x8B, 0x96};
     p[0] = 1; p[1] = sizeof(rates); memcpy(p + 2, rates, sizeof(rates)); p += 2 + sizeof(rates);
     return (size_t)(p - b);
@@ -61,4 +60,3 @@ size_t frame_probe_req(uint8_t *b, const char *ssid)
     p[0] = 1; p[1] = sizeof(rates); memcpy(p + 2, rates, sizeof(rates)); p += 2 + sizeof(rates);
     return (size_t)(p - b);
 }
-

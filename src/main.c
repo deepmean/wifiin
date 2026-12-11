@@ -73,7 +73,7 @@ static int cmd_selftest(void)
     radiotap_write(out, &rl, 1, 0);
     if (fd >= 0 && rl > 0) {
         pcap_write(fd, out, (uint32_t)rl);
-        printf("[3] pcap radiotap_len=%d ", rl);
+    printf("[3] pcap radiotap_len=%d ", rl);
         FILE *f = fopen(tmp, "rb");
         long sz = 0;
         if (f) { fseek(f, 0, SEEK_END); sz = ftell(f); fclose(f); }
@@ -82,6 +82,42 @@ static int cmd_selftest(void)
     } else {
         puts("[3] pcap FAIL"); fails++;
     }
+
+    /* 4. injected frames: byte-exact layout */
+    uint8_t fr[512];
+    uint8_t bssid[6] = { 0x50, 0x4F, 0x3B, 0x0B, 0x6D, 0x0E };
+    uint8_t sta[6]   = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+
+    size_t dl = frame_deauth(fr, bssid, sta, 7);
+    int ok4 = (dl == 26) && fr[0] == 0xC0 && fr[1] == 0x00
+              && !memcmp(fr + 4, sta, 6) && !memcmp(fr + 10, bssid, 6)
+              && !memcmp(fr + 16, bssid, 6) && fr[24] == 7 && fr[25] == 0;
+    printf("[4] deauth len=%u fc=0x%02X reason=%u ", (unsigned)dl, fr[0], fr[24]);
+    puts(ok4 ? "OK" : "FAIL");
+    if (!ok4) fails++;
+
+    size_t bl = frame_beacon(fr, bssid, "WifiIn-Test", 1);
+    /* SSID IE starts at 36: id=0,len=11,"WifiIn-Test"; then DS param id=3,len=1,ch=1 */
+    int ssid_ok = bl > 36 + 2 + 11 && fr[36] == 0 && fr[37] == 11
+                  && !memcmp(fr + 38, "WifiIn-Test", 11);
+    int ds_ok = fr[49] == 3 && fr[50] == 1 && fr[51] == 1;
+    /* no bogus 1-byte "rate" IE (ID 1 len 1) anywhere in the IE area */
+    int bogus = 0;
+    for (size_t i = 36; i + 1 < bl; ) {
+        uint8_t id = fr[i], ln = fr[i + 1];
+        if (id == 1 && ln == 1) bogus = 1;
+        i += 2 + ln;
+    }
+    printf("[5] beacon len=%u ssid=%s ds=%s bogusIE=%s ",
+           (unsigned)bl, ssid_ok ? "ok" : "bad", ds_ok ? "ok" : "bad", bogus ? "yes" : "no");
+    puts((ssid_ok && ds_ok && !bogus && fr[0] == 0x80) ? "OK" : "FAIL");
+    if (!(ssid_ok && ds_ok && !bogus && fr[0] == 0x80)) fails++;
+
+    size_t pl = frame_probe_req(fr, "WifiIn-Test");
+    int ok6 = (pl == 24 + 13 + 8) && fr[0] == 0x40 && fr[4] == 0xFF;
+    printf("[6] probe len=%u fc=0x%02X ", (unsigned)pl, fr[0]);
+    puts(ok6 ? "OK" : "FAIL");
+    if (!ok6) fails++;
 
     printf("[%s] selftest\n", fails ? "FAIL" : "PASS");
     return fails ? 1 : 0;
