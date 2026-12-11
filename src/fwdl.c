@@ -31,28 +31,26 @@ static int fwdl_enable(rtl_dev *d, int enable)
 
 #define MAX_REG_BLOCK_SIZE 196
 
+/*
+ * 实机验证：196B 块写一旦跨越 4096 边界，芯片会 stall 控制端点
+ * （WinUSB 报 ERROR_GEN_FAILURE=31，随后设备从总线掉落）。
+ * 因此所有块必须按 4KB 页对齐切分。
+ */
 static int block_write(rtl_dev *d, const uint8_t *buf, uint32_t size)
 {
-    uint32_t p1 = MAX_REG_BLOCK_SIZE;
-    uint32_t n1 = size / p1, rem1 = size % p1;
     uint32_t off = 0;
+    while (off < size) {
+        uint32_t page_left = 4096 - (off % 4096);
+        uint32_t n = size - off;
 
-    for (uint32_t i = 0; i < n1; i++) {
-        if (rtl_writeN(d, FW_8188E_START_ADDRESS + i * p1,
-                       buf + i * p1, (uint16_t)p1)) return -1;
-    }
-    off = n1 * p1;
+        if (n > MAX_REG_BLOCK_SIZE) n = MAX_REG_BLOCK_SIZE;
+        if (n > page_left)          n = page_left;
 
-    /* phase 2: 8-byte blocks, phase 3: byte writes */
-    uint32_t n2 = rem1 / 8, rem2 = rem1 % 8;
-    for (uint32_t i = 0; i < n2; i++) {
-        if (rtl_writeN(d, FW_8188E_START_ADDRESS + off + i * 8,
-                       buf + off + i * 8, 8)) return -1;
+        if (rtl_writeN(d, FW_8188E_START_ADDRESS + off, buf + off, (uint16_t)n))
+            return -1;
+        off += n;
     }
-    off += n2 * 8;
-    for (uint32_t i = 0; i < rem2; i++) {
-        if (rtl_write8(d, FW_8188E_START_ADDRESS + off + i, buf[off + i])) return -1;
-    }
+    printf("[fw] %u bytes written in page-aligned blocks\n", size);
     return 0;
 }
 
