@@ -17,10 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout libusb
+        uses: actions/checkout@v4
+        with:
+          repository: libusb/libusb
+          ref: v1.0.27
+          path: deps/libusb
+
       - name: Build libusb (${{ matrix.arch }})
         shell: pwsh
         run: |
-          git clone --depth 1 --branch v1.0.27 https://github.com/libusb/libusb.git deps/libusb
+          if (-not (Test-Path deps/libusb/CMakeLists.txt)) { throw "libusb source missing" }
           cmake -S deps/libusb -B deps/libusb/build -A ${{ matrix.arch }} `
             -DLIBUSB_BUILD_EXAMPLES=OFF -DLIBUSB_BUILD_TESTS=OFF
           cmake --build deps/libusb/build --config Release --parallel
