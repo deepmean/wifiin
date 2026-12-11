@@ -200,7 +200,12 @@ def main():
             wr(dev, 0x06A0, 2, 0xFFFF)
             wr(dev, 0x06A2, 2, 0xFFFF)
             wr(dev, 0x06A4, 2, 0xFFFF)
-            wr(dev, 0x0608, 4, 0x0000FFFF)
+            wr(dev, 0x0608, 4, 0x700060CF)                 # vendor ReceiveConfig
+            # USB RX DMA aggregation (working driver: USB_RX_AGG_DMA)
+            wrb(dev, 0x010C, rdb(dev, 0x010C) | 0x04)      # RXDMA_AGG_EN = BIT2
+            wrb(dev, 0xFE55, rdb(dev, 0xFE55) & ~0x08)     # USB_AGG_EN off
+            wrb(dev, 0x0280, 48)                           # UsbRxAggPageCount
+            wrb(dev, 0x0281, 0x04)                         # UsbRxAggPageTimeout
             print("  rxset done")
             health(dev, "rxset")
 
