@@ -116,8 +116,8 @@ def main():
         # rtl8188eu_InitPowerOn: REG_CR 清零后使能 DMA/WMAC/SCHEDULE/SEC/CALTMR
         wr16(dev, 0x0100, 0x0000)
         time.sleep(0.01)
-        cr = rd16(dev, 0x0100)
-        wr16(dev, 0x0100, cr | 0x033F)
+        # 厂商：先写 0，再写绝对位掩码（读回值在此状态下不可靠，不能做 read-modify-write）
+        wr16(dev, 0x0100, 0x033F)
         time.sleep(0.01)
         print("  REG_CR=0x%04X" % rd16(dev, 0x0100))
         health(dev, "reg_cr")

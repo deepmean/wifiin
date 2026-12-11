@@ -180,6 +180,39 @@ def bulk_out(dev, data, ep=0x02, timeout_ms=2000):
     return sent.value, 0
 
 
+def bulk_in(dev, length, ep=0x83, timeout_ms=800):
+    """读 C2H / TX 报告通道；超时返回 (None, 1460)"""
+    h, wu = dev
+    buf = (ctypes.c_ubyte * max(length, 1))()
+    ev = kernel32.CreateEventW(None, True, False, None)
+    if not ev:
+        return None, ctypes.get_last_error()
+    ov = OVERLAPPED()
+    ov.hEvent = ev
+    got = ctypes.c_ulong(0)
+
+    ok = winusb.WinUsb_ReadPipe(wu, ep, ctypes.byref(buf), length,
+                                ctypes.byref(got), ctypes.byref(ov))
+    if not ok:
+        err = ctypes.get_last_error()
+        if err != 997:
+            kernel32.CloseHandle(ev)
+            return None, err
+        if kernel32.WaitForSingleObject(ev, timeout_ms) != 0:
+            kernel32.CancelIoEx(h, ctypes.byref(ov))
+            kernel32.WaitForSingleObject(ev, 200)
+            kernel32.CloseHandle(ev)
+            return None, 1460
+        if not kernel32.GetOverlappedResult(h, ctypes.byref(ov),
+                                            ctypes.byref(got), False):
+            err = ctypes.get_last_error()
+            kernel32.CloseHandle(ev)
+            return None, err
+
+    kernel32.CloseHandle(ev)
+    return bytes(buf[:got.value]), 0
+
+
 def main():
     path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--path" else DEVICE_PATH
     dev, err = open_device(path)
