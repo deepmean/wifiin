@@ -89,3 +89,23 @@ BB 0x800 (rFPGA0_RFMOD) bit0 = 0     # bRFMOD
 BB 0x900 (rFPGA1_RFMOD) bit0 = 0
 RF 0x18 (RF_CHNLBW) = channel
 ```
+
+## 9. TX 打通的关键位域（第 16 轮，实测）
+
+- `REG_CR` 必须是 **0x063F**：`ENSEC=BIT(9)`、`CALTMR_EN=BIT(10)`。
+  之前写的 `0x033F` 漏了 32k 校准定时器。
+- TX 描述符 `OWN=BIT(31)`、**`FSG=BIT(27)`、`LSG=BIT(26)`**、`BMC=BIT(24)`、
+  `OFFSET=32<<16`、`QSEL_SHT=8`。位域写错会让 MAC 丢弃帧且永不释放缓冲
+  （表现为"只进 1 帧"）。
+- 修正后实测：单次 20/20 帧，持续 **144 帧/30s**，`TXPKT_EMPTY` 正常回收。
+
+## 10. 仍在查的问题（第 17-18 轮）
+
+- **空口无辐射**：MAC 层 TX 正常排空，但内部网卡（能扫到 ch1 的 liyuchenjia1）
+  扫不到我们注入的 beacon；开放网络（cap=0x0401）与 WPA（0x0431）都试过。
+- **RX 全聋**：RCR=0x700060CF、RXFLTMAP 全开、RX DMA 聚合
+  （`TRXDMA_CTRL|=BIT2`，`RXDMA_AGG_PG_TH=48/4`）后仍 0 包。
+- **TSF 正常**（0x0560，实测 0.5s 递增 ~500k）。注意 `0x0520` 是
+  `REG_TX_PTCL_CTRL` 不是 TSF，其硬件默认值 `0x00003F0F`，不要清零。
+- EFUSE 读取需要完整 `Hal_EfuseReadEFuse88E` 状态机（两个参考驱动都没有
+  直接操作 `REG_EFUSE_CTRL`），尚未实现。
