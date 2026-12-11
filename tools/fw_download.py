@@ -9,6 +9,8 @@ REG_MCUFWDL = 0x0080
 FW_START = 0x1000
 CHKSUM_BIT = 1 << 2          # FWDL_ChkSum_rpt = BIT(2)，不是 BIT(6)
 RAM_DL_SEL = 1 << 7          # BIT(7)
+MCUFWDL_RDY = 1 << 1         # BIT(1)
+WINTINI_RDY = 1 << 6         # BIT(6) —— 真正的"固件已初始化"标志
 FW_HEADER = 32               # 镜像前 32 字节是厂商头，必须跳过
 BLOCK = 196
 
@@ -80,14 +82,41 @@ def main():
     wr(dev, REG_MCUFWDL, 1, rd(dev, REG_MCUFWDL, 1) & 0xFE)
     wr(dev, REG_MCUFWDL + 1, 1, 0x00)
 
+    # ---- _FWFreeToGo 等价实现 ----
+    ok = False
     for i in range(200):
         v = rd(dev, REG_MCUFWDL, 4)
         if v & CHKSUM_BIT:
-            print("[fw] checksum OK after %d ms, MCUFWDL=0x%08X" % (i * 10, v))
+            ok = True
+            print("[fw] checksum OK after %d ms, MCUFWDL=0x%08X" % (i * 5, v))
+            break
+        time.sleep(0.005)
+    if not ok:
+        print("[fw] checksum timeout, MCUFWDL=0x%08X" % rd(dev, REG_MCUFWDL, 4))
+        return 3
+
+    v = rd(dev, REG_MCUFWDL, 4) | MCUFWDL_RDY
+    v &= ~WINTINI_RDY
+    wr(dev, REG_MCUFWDL, 4, v)
+
+    import os
+    if os.environ.get("WIFIIN_NO_MCU_START"):
+        print("[fw] MCU start skipped (WIFIIN_NO_MCU_START)")
+        return 0
+
+    # _8051Reset88E: REG_SYS_FUNC_EN+1 的 BIT2 拉低再拉高
+    t = rd(dev, 0x0003, 1)
+    wr(dev, 0x0003, 1, t & ~0x04)
+    wr(dev, 0x0003, 1, t | 0x04)
+
+    for i in range(400):
+        v = rd(dev, REG_MCUFWDL, 4)
+        if v & WINTINI_RDY:
+            print("[fw] FW ready (WINTINI_RDY) after %d ms, MCUFWDL=0x%08X" % (i * 5, v))
             return 0
-        time.sleep(0.01)
-    print("[fw] timeout, MCUFWDL=0x%08X" % rd(dev, REG_MCUFWDL, 4))
-    return 3
+        time.sleep(0.005)
+    print("[fw] WINTINI_RDY timeout, MCUFWDL=0x%08X" % rd(dev, REG_MCUFWDL, 4))
+    return 4
 
 
 if __name__ == "__main__":

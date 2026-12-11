@@ -83,9 +83,10 @@ def run_fw(path):
         OPS.append((req, reg, n, data))
         if req == 0xC0:
             if reg == 0x0080 and state["done"]:
-                return ((0x00030004).to_bytes(4, "little"), 0)
+                # MCUFWDL_RDY | ChkSum_rpt | WINTINI_RDY | RAM_DL_SEL
+                return ((0x000300C6).to_bytes(4, "little"), 0)
             return (bytes(n), 0)
-        if reg == 0x0081:
+        if reg in (0x0081, 0x0003):      # fwdl disable / 8051 reset pulse
             state["done"] = True
         return (None, 0)
 
@@ -127,8 +128,9 @@ def main():
     print("[3] mac table")
     rc, ops = run_stage("mac", tables)
     check(rc == 0, "mac rc == 0")
-    mac_w = [o for o in ops if o[0] == 0x40 and o[2] == 4 and o[1] < 0x800]
-    check(len(mac_w) == 90, "MAC 90 entries (got %d)" % len(mac_w))
+    # vendor odm_ConfigMAC_8188E writes one byte per entry
+    mac_w = [o for o in ops if o[0] == 0x40 and o[2] == 1 and o[1] < 0x800]
+    check(len(mac_w) == 90, "MAC 90 byte writes (got %d)" % len(mac_w))
     check(all(o[1] < 0x800 for o in mac_w), "MAC writes all in 0x000-0x7FF")
 
     print("[4] bb table (key regression)")
@@ -139,6 +141,8 @@ def main():
     check(len(bb_w) == 319, "BB 319 entries in 0x800-0xFFF (got %d)" % len(bb_w))
     check(len(bad) == 0, "no writes into 0x1000+ / FW RAM (got %d)" % len(bad))
     check(any(o[1] == 0x001F and o[3] == b"\x07" for o in ops), "RF_CTRL = 0x07 written")
+    check(any(o[1] == 0x0002 and o[3] == b"\x17" for o in ops),
+          "FUNC_EN low byte = 0x17 (USBA|USBD|BB_GLB_RSTn|BBRSTB)")
 
     print("[5] rf table")
     rc, ops = run_stage("rf", tables)
@@ -168,8 +172,8 @@ def main():
     check(bool(data_w), "firmware data writes present (%d)" % len(data_w))
     check(all(o[1] < 0x1000 + 4096 for o in data_w), "all FW writes inside one 4KB page window")
     check(all(o[2] <= 196 for o in data_w), "all FW writes <= 196 bytes")
-    check(all(o[1] in (0x0080, 0x0081, 0x0082) for o in ctrl_w),
-          "control writes only touch MCUFWDL 0x0080-0x0082")
+    check(all(o[1] in (0x0080, 0x0081, 0x0082, 0x0003) for o in ctrl_w),
+          "control writes only touch MCUFWDL 0x0080-0x0082 and 8051 reset reg 0x0003")
     check(any(o[1] == 0x0080 and (int.from_bytes(o[3], "little") & 0x04) for o in ctrl_w),
           "checksum-reset bit (BIT2) written to MCUFWDL")
 
@@ -232,10 +236,10 @@ def check_c_trace(tables):
     check(len(writes) > 600, "trace has writes (%d)" % len(writes))
     # 0x840 (LSSI) lives inside the 0x800-0xFFF BB window, so exclude it
     bb = [w for w in writes if w[1] == 4 and 0x800 <= w[0] <= 0xFFF and w[0] != 0x840]
-    mac = [w for w in writes if w[1] == 4 and w[0] < 0x800]
+    mac = [w for w in writes if w[1] == 1 and w[0] < 0x800]
     rf = [w for w in writes if w[1] == 4 and w[0] == 0x840]
     check(len(bb) >= 319, "BB writes in 0x800-0xFFF excl 0x840 (got %d, expect >=319)" % len(bb))
-    check(len(mac) >= 90, "MAC writes below 0x800 (got %d, expect >=90)" % len(mac))
+    check(len(mac) >= 90, "MAC byte writes below 0x800 (got %d, expect >=90)" % len(mac))
     check(len(rf) >= 92, "RF writes via 0x840 (got %d, expect >=92)" % len(rf))
     check(any(w[0] == 0x001F for w in writes), "RF_CTRL written")
     check(any(w[0] == 0x0080 for w in writes), "MCUFWDL written")

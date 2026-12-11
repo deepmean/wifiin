@@ -37,8 +37,8 @@ int rtl_replay_table(rtl_dev *d, const char *path, int kind)
         uint32_t a = pair[0], v = pair[1];
         int rc = 0;
         switch (kind) {
-        case TBL_MAC: rc = rtl_write32(d, a, v); break;
-        case TBL_BB:  rc = rtl_write32(d, a, v); break;   /* 表内地址即 BB 寄存器地址 */
+        case TBL_MAC: rc = rtl_write8(d, a, (uint8_t)(v & 0xFF)); break;  /* 厂商按字节写 */
+        case TBL_BB:  rc = rtl_write32(d, a, v); break;   /* 表内地址�?BB 寄存器地址 */
         case TBL_RF:  rc = rtl_write32(d, BB_LSSI, ((a & 0xFF) << 20) | (v & 0xFFFFF)); break;
         default: rc = -1; break;
         }
@@ -85,7 +85,7 @@ int rtl_bb_enable(rtl_dev *d)
     if (rtl_write16(d, REG_SYS_FUNC_EN, fe)) return -1;
     msleep(10);
     if (rtl_write8(d, 0x001F, 0x07)) return -1;   /* RF_EN|RF_RSTB|RF_SDMRSTB */
-    if (rtl_write8(d, 0x0002, 0x0F)) return -1;   /* USBA|USBD|BB_GLB_RSTn|BBRSTB */
+    if (rtl_write8(d, 0x0002, 0x17)) return -1;   /* USBA|USBD|BB_GLB_RSTn|BBRSTB */
     msleep(10);
     return 0;
 }
@@ -94,7 +94,7 @@ int rtl_set_channel(rtl_dev *d, int ch)
 {
     uint8_t bw = 0;
     uint32_t rf = 0;
-    /* PHY_SwChnl8188E: 20MHz -> BWOPMODE |= BIT2, RFMOD.bRFMOD 清 0 */
+    /* PHY_SwChnl8188E: 20MHz -> BWOPMODE |= BIT2, RFMOD.bRFMOD �?0 */
     if (rtl_read8(d, 0x0603, &bw)) return -1;
     if (rtl_write8(d, 0x0603, (uint8_t)(bw | 0x04))) return -1;
     if (rtl_read32(d, 0x800, &rf)) return -1;

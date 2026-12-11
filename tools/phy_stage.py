@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""RTL8188EUS staged bring-up (Windows/WinUSB). ASCII only to avoid encoding issues.
+"""RTL8188EUS staged bring-up (Windows/WinUSB). ASCII only.
 
 usage: phy_stage.py <stage> <tables_dir> [channel]
 stages: probe poweron queues mac bb rf channel rxset tx
-Every stage ends with a health read of SYS_CFG.
 """
 import struct
 import sys
@@ -36,7 +35,8 @@ def wr(dev, reg, n, v):
 
 def wrb(dev, reg, v):
     _, err = control(dev, 0x40, reg, 1, bytes([v & 0xFF]))
-    return err
+    if err:
+        raise OSError("wrb 0x%04X err=%s" % (reg, err))
 
 
 def rdb(dev, reg):
@@ -69,9 +69,11 @@ def replay(dev, path, kind):
         a, v = struct.unpack_from("<2I", data, i * 8)
         try:
             if kind == "mac":
-                wr(dev, a, 4, v)
+                # vendor odm_ConfigMAC_8188E applies one BYTE per entry
+                wrb(dev, a, v & 0xFF)
             elif kind == "bb":
-                wr(dev, a, 4, v)          # 表里的地址就是 BB 寄存器地址(0x800-0xFFF)，直接写
+                # table addresses ARE BB register addresses (0x800-0xFFF)
+                wr(dev, a, 4, v)
             elif kind == "rf":
                 wr(dev, BB_LSSI, 4, ((a & 0xFF) << 20) | (v & 0xFFFFF))
         except OSError:
@@ -93,11 +95,12 @@ def main():
         health(dev, "before")
 
         if stage == "probe":
-            print("  FUNC_EN=0x%04X RF_CTRL=0x%02X" % (rd(dev, REG_SYS_FUNC_EN, 2), rdb(dev, 0x001F)))
+            print("  FUNC_EN=0x%04X RF_CTRL=0x%02X"
+                  % (rd(dev, REG_SYS_FUNC_EN, 2), rdb(dev, 0x001F)))
             return 0
 
         if stage == "poweron":
-            print("[stage] poweron %d entries" % replay(dev, tdir / "poweron.bin", "pwr"))
+            print("[stage] poweron %d entries" % replay(dev, tdir / "poweron.bin", "pwrseq"))
             wr(dev, REG_CR, 2, 0x0000)
             time.sleep(0.01)
             wr(dev, REG_CR, 2, 0x033F)
@@ -110,10 +113,10 @@ def main():
             wr(dev, 0x0214, 2, 0x000D)
             wr(dev, 0x0200, 4, 0x808E000D)
             for r in (0x0424, 0x0425, 0x045D, 0x0114):
-                wrb(dev, r, 0xAA)
-            wrb(dev, 0x0209, 0xAA)
-            wr(dev, 0x0116, 2, 0x23FF)
-            wrb(dev, 0x0104, 0x00)
+                wrb(dev, r, 0xAA)               # TX_PAGE_BOUNDARY_88E
+            wrb(dev, 0x0209, 0xAA)              # REG_TDECTRL+1
+            wr(dev, 0x0116, 2, 0x23FF)          # RX page boundary
+            wrb(dev, 0x0104, 0x00)              # REG_PBP 128/128
             wr(dev, 0x010C, 2, (rd(dev, 0x010C, 2) & 7) | 0xFFF0)
             print("  TRXDMA_CTRL=0x%04X" % rd(dev, 0x010C, 2))
             health(dev, "queues")
@@ -124,11 +127,13 @@ def main():
             health(dev, "mac")
 
         elif stage == "bb":
+            # PHY_BBConfig8188E
             fe = rd(dev, REG_SYS_FUNC_EN, 2)
             wr(dev, REG_SYS_FUNC_EN, 2, fe | (1 << 13) | 0x0003)
             time.sleep(0.01)
-            wrb(dev, 0x001F, 0x07)          # RF_EN|RF_RSTB|RF_SDMRSTB
-            wrb(dev, 0x0002, 0x0F)          # USBA|USBD|BB_GLB_RSTn|BBRSTB
+            wrb(dev, 0x001F, 0x07)              # RF_EN|RF_RSTB|RF_SDMRSTB
+            # FEN_USBA(0x04)|FEN_USBD(0x10)|FEN_BB_GLB_RSTn(0x02)|FEN_BBRSTB(0x01)
+            wrb(dev, 0x0002, 0x17)
             time.sleep(0.01)
             print("  FUNC_EN=0x%04X RF_CTRL=0x%02X"
                   % (rd(dev, REG_SYS_FUNC_EN, 2), rdb(dev, 0x001F)))
@@ -144,33 +149,32 @@ def main():
             health(dev, "rf")
 
         elif stage == "channel":
-            # PHY_SwChnl8188E (20MHz): BWOPMODE |= BIT2, 清 RFMOD.bRFMOD
-            wrb(dev, 0x0603, rdb(dev, 0x0603) | 0x04)          # BW_OPMODE_20MHZ
-            wr(dev, 0x800, 4, rd(dev, 0x800, 4) & ~0x1)        # rFPGA0_RFMOD bRFMOD=0
-            wr(dev, 0x900, 4, rd(dev, 0x900, 4) & ~0x1)        # rFPGA1_RFMOD bRFMOD=0
+            # PHY_SwChnl8188E 20MHz: BWOPMODE |= BIT2, clear RFMOD.bRFMOD
+            wrb(dev, 0x0603, rdb(dev, 0x0603) | 0x04)
+            wr(dev, 0x800, 4, rd(dev, 0x800, 4) & ~0x1)
+            wr(dev, 0x900, 4, rd(dev, 0x900, 4) & ~0x1)
             wr(dev, BB_LSSI, 4, ((RF_CHNLBW & 0xFF) << 20) | (ch & 0xFFF))
             time.sleep(0.01)
-            print("  RF_CHNLBW=%d  BWOPMODE=0x%02X RFMOD0=0x%08X"
-                  % (ch, rdb(dev, 0x0603), rd(dev, 0x800, 4) & 0xF))
+            print("  RF_CHNLBW=%d BWOPMODE=0x%02X" % (ch, rdb(dev, 0x0603)))
             health(dev, "channel")
 
         elif stage == "rxset":
-            wr(dev, 0x0610, 4, 0x87654321)                  # REG_MACID
+            wr(dev, 0x0610, 4, 0x87654321)
             wr(dev, 0x0700, 4, 0x87654321)
-            wrb(dev, 0x0420, rdb(dev, 0x0420) | 0x80)       # EN_AMPDU_RTY_NEW
-            wrb(dev, 0x0640, 0x40)                          # REG_ACKTO
-            wr(dev, 0x00B4, 4, 0xFFFFFFFF)                  # HISR w1c
-            wr(dev, 0x00B0, 4, 0x00000000)                  # HIMR off (polling)
+            wrb(dev, 0x0420, rdb(dev, 0x0420) | 0x80)
+            wrb(dev, 0x0640, 0x40)
+            wr(dev, 0x00B4, 4, 0xFFFFFFFF)
+            wr(dev, 0x00B0, 4, 0x00000000)
             wr(dev, 0x00B8, 4, 0x00000000)
-            wrb(dev, 0xFE55, rdb(dev, 0xFE55) | 0x10)       # INT_BULK_SEL
-            wrb(dev, 0x01CC, 0x0F)                          # REG_HMETFR
+            wrb(dev, 0xFE55, rdb(dev, 0xFE55) | 0x10)
+            wrb(dev, 0x01CC, 0x0F)
             wr(dev, REG_CR, 2, 0x033F)
             wr(dev, REG_TXPAUSE, 2, 0x0000)
             wr(dev, 0x06A0, 2, 0xFFFF)
             wr(dev, 0x06A2, 2, 0xFFFF)
             wr(dev, 0x06A4, 2, 0xFFFF)
-            wr(dev, 0x0608, 4, 0x0000FFFF)                  # RCR accept all
-            print("  MACID/ACKTO/HISR/HMETFR/RCR done")
+            wr(dev, 0x0608, 4, 0x0000FFFF)
+            print("  rxset done")
             health(dev, "rxset")
 
         elif stage == "tx":
@@ -179,14 +183,14 @@ def main():
             f = bytearray(b"\x80\x00\x00\x00" + b"\xff" * 6 + bssid + bssid + b"\x00\x00")
             f += b"\x00" * 8 + struct.pack("<HH", 100, 0x0431)
             s = b"WifiIn-Test"
-            f += bytes([0, len(s)]) + s + bytes([1, 1, ch])
+            f += bytes([0, len(s)]) + s + bytes([3, 1, ch])
             r = bytes([0x82, 0x84, 0x8B, 0x96])
             f += bytes([1, len(r)]) + r
             dsc = bytearray(32)
             struct.pack_into("<I", dsc, 0, (1 << 31) | (1 << 30) | (1 << 29) | (32 << 16) | len(f))
-            struct.pack_into("<I", dsc, 4, 0x12 << 8)        # QSLT_MGNT
+            struct.pack_into("<I", dsc, 4, 0x12 << 8)     # QSLT_MGNT
             struct.pack_into("<I", dsc, 12, 8 << 28)
-            struct.pack_into("<I", dsc, 16, struct.unpack_from("<I", dsc, 16)[0] | 0x180)
+            struct.pack_into("<I", dsc, 16, 0x180)
             cs = 0
             for i in range(16):
                 cs ^= struct.unpack_from("<H", dsc, i * 2)[0]
