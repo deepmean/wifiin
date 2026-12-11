@@ -15,6 +15,7 @@ Assertions:
 No hardware required; runs in CI.
 """
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -173,7 +174,71 @@ def main():
           "checksum-reset bit (BIT2) written to MCUFWDL")
 
     print("[%s] bring-up sequence regression" % ("PASS" if fails == 0 else "FAIL"))
+    fails += check_c_trace(tables)
+
+    print("[%s] overall" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1
+
+
+def check_c_trace(tables):
+    """Run the real binary in dry-run mode and apply the same address invariants."""
+    exe = os.environ.get("WIFIIN_EXE")
+    print("[8] C dry-run trace")
+    if not exe or not Path(exe).exists():
+        print("  SKIP  WIFIIN_EXE not set")
+        return 0
+
+    fw = os.environ.get("WIFIIN_FW")
+    if not fw or not Path(fw).exists():
+        fw = str(synth_fw())
+
+    env = dict(os.environ)
+    env["WIFIIN_DRY"] = "1"
+    try:
+        r = subprocess.run([exe, "bringup", str(tables), fw, "1"],
+                           capture_output=True, text=True, timeout=120, env=env)
+    except Exception as e:
+        print("  FAIL  cannot run exe: %s" % e)
+        return 1
+
+    if r.returncode != 0:
+        print("  FAIL  bringup exited %d" % r.returncode)
+        print((r.stdout or "")[-400:])
+        print((r.stderr or "")[-400:])
+        return 1
+
+    writes = []
+    for line in (r.stdout or "").splitlines():
+        if not line.startswith("W "):
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        try:
+            addr = int(parts[1], 16)
+            n = int(parts[2])
+        except ValueError:
+            continue
+        writes.append((addr, n))
+
+    fails = 0
+
+    def check(cond, msg):
+        nonlocal fails
+        print("  %s %s" % ("OK  " if cond else "FAIL", msg))
+        if not cond:
+            fails += 1
+
+    check(len(writes) > 600, "trace has writes (%d)" % len(writes))
+    bb = [w for w in writes if w[1] == 4 and 0x800 <= w[0] <= 0xFFF]
+    mac = [w for w in writes if w[1] == 4 and w[0] < 0x800]
+    rf = [w for w in writes if w[1] == 4 and w[0] == 0x840]
+    check(len(bb) == 319, "BB 319 writes in 0x800-0xFFF (got %d)" % len(bb))
+    check(len(mac) == 90, "MAC 90 writes below 0x800 (got %d)" % len(mac))
+    check(len(rf) >= 92, "RF writes via 0x840 (got %d)" % len(rf))
+    check(any(w[0] == 0x001F for w in writes), "RF_CTRL written")
+    check(any(w[0] == 0x0080 for w in writes), "MCUFWDL written")
+    return fails
 
 
 if __name__ == "__main__":

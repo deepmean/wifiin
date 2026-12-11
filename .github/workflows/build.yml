@@ -42,6 +42,8 @@ jobs:
         shell: pwsh
         run: |
           $env:PYTHONIOENCODING = 'utf-8'
+          $env:WIFIIN_EXE = (Get-ChildItem -Recurse build -Filter wifiin.exe | Select-Object -First 1).FullName
+          Write-Host "WIFIIN_EXE=$env:WIFIIN_EXE"
           python tools/test_bringup_seq.py
           if ($LASTEXITCODE -ne 0) { throw "bring-up sequence regression failed" }
 
