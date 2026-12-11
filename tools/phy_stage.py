@@ -112,6 +112,14 @@ def main():
     if stage == "poweron":
         print("[stage] poweron  %d 条" % replay(dev, tdir / "poweron.bin", "pwrseq"))
         health(dev, "poweron")
+        # rtl8188eu_InitPowerOn: REG_CR 清零后使能 DMA/WMAC/SCHEDULE/SEC/CALTMR
+        wr16(dev, 0x0100, 0x0000)
+        time.sleep(0.01)
+        cr = rd16(dev, 0x0100)
+        wr16(dev, 0x0100, cr | 0x033F)
+        time.sleep(0.01)
+        print("  REG_CR=0x%04X" % rd16(dev, 0x0100))
+        health(dev, "reg_cr")
 
     elif stage == "mac":
         print("[stage] mac      逐条写入 90 条", flush=True)
