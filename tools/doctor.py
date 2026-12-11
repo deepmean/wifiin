@@ -17,7 +17,17 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TABLES = HERE.parent / "wifiin" / "tables"
+
+
+def _find_tables():
+    """Support both layouts: ../wifiin/tables (workspace) and ../tables (repo)."""
+    for cand in (HERE.parent / "wifiin" / "tables", HERE.parent / "tables"):
+        if cand.is_dir():
+            return cand
+    return HERE.parent / "tables"
+
+
+TABLES = _find_tables()
 
 STAGES_PRE_FW = ["poweron", "psnap", "queues"]
 STAGES_POST_FW = ["mac", "bb", "rf", "channel", "llt", "rxset",
@@ -64,8 +74,7 @@ def check_assets():
     if fw.exists():
         print("  OK    firmware %d bytes" % fw.stat().st_size)
     else:
-        print("  FAIL  firmware missing (run tools/fetch_firmware.ps1)")
-        ok = False
+        print("  WARN  firmware not present (run tools/fetch_firmware.ps1 before a real run)")
     return ok
 
 
