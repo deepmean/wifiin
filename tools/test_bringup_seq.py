@@ -22,6 +22,7 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 
 import phy_stage as P
+import fw_download as F
 
 
 class FakeDev:
@@ -61,6 +62,41 @@ def find_tables():
         if (c / "poweron.bin").exists():
             return c
     raise SystemExit("tables dir not found (set WIFIIN_TABLES)")
+
+
+def synth_fw():
+    """32-byte header + 13872-byte payload, same size as the real image."""
+    import tempfile
+    data = bytes([0xE1, 0x88, 0x10, 0x00]) + bytes(28) + bytes(13872)
+    p = Path(tempfile.gettempdir()) / "wifiin_synth_fw.bin"
+    p.write_bytes(data)
+    return p
+
+
+def run_fw(path):
+    """Run fw_download.main() against a fake device; return (rc, ops, payload_len)."""
+    OPS.clear()
+    state = {"done": False}
+
+    def ctl(dev, req, reg, n, data=None, timeout_ms=2000):
+        OPS.append((req, reg, n, data))
+        if req == 0xC0:
+            if reg == 0x0080 and state["done"]:
+                return ((0x00030004).to_bytes(4, "little"), 0)
+            return (bytes(n), 0)
+        if reg == 0x0081:
+            state["done"] = True
+        return (None, 0)
+
+    F.control = ctl
+    F.open_device = lambda p: (FakeDev(), 0)
+    old = sys.argv
+    sys.argv = ["fw_download.py", str(path)]
+    try:
+        rc = F.main()
+    finally:
+        sys.argv = old
+    return rc, list(OPS), Path(path).stat().st_size - 32
 
 
 def main():
@@ -116,6 +152,25 @@ def main():
     check(rc == 0, "channel rc == 0")
     check(any(o[1] == 0x0603 and o[3] == b"\x04" for o in ops), "BWOPMODE |= BIT2")
     check(any(o[1] == 0x840 for o in ops), "RF_CHNLBW written")
+
+    print("[7] firmware download protocol")
+    fw_path = os.environ.get("WIFIIN_FW")
+    if not fw_path or not Path(fw_path).exists():
+        fw_path = str(synth_fw())
+        print("  (no WIFIIN_FW, using synthetic image)")
+    rc, ops, payload = run_fw(fw_path)
+    check(rc == 0, "fw download rc == 0")
+    check(payload == Path(fw_path).stat().st_size - 32,
+          "payload == file size - 32 (got %d)" % payload)
+    data_w = [o for o in ops if o[0] == 0x40 and o[1] >= 0x1000]
+    ctrl_w = [o for o in ops if o[0] == 0x40 and o[1] < 0x1000]
+    check(bool(data_w), "firmware data writes present (%d)" % len(data_w))
+    check(all(o[1] < 0x1000 + 4096 for o in data_w), "all FW writes inside one 4KB page window")
+    check(all(o[2] <= 196 for o in data_w), "all FW writes <= 196 bytes")
+    check(all(o[1] in (0x0080, 0x0081, 0x0082) for o in ctrl_w),
+          "control writes only touch MCUFWDL 0x0080-0x0082")
+    check(any(o[1] == 0x0080 and (int.from_bytes(o[3], "little") & 0x04) for o in ctrl_w),
+          "checksum-reset bit (BIT2) written to MCUFWDL")
 
     print("[%s] bring-up sequence regression" % ("PASS" if fails == 0 else "FAIL"))
     return 0 if fails == 0 else 1

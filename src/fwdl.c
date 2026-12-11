@@ -112,7 +112,7 @@ int rtl_fw_download(rtl_dev *d, const char *path)
     if (fread(img, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(img); return -1; }
     fclose(f);
 
-    if (sz <= FW_HEADER_SIZE) { fclose(f); free(img); return -1; }
+    if (sz <= FW_HEADER_SIZE) { free(img); return -1; }
     /* 前 32 字节是厂商头，必须跳过（rtl8188e_hal_init.c: pFirmwareBuf + 32） */
     memmove(img, img + FW_HEADER_SIZE, (size_t)sz - FW_HEADER_SIZE);
     sz -= FW_HEADER_SIZE;
