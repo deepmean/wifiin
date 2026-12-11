@@ -116,7 +116,7 @@ def main():
     rc, ops = run_stage("poweron", tables)
     check(rc == 0, "poweron rc == 0")
     cr = [o for o in ops if o[1] == 0x0100 and o[0] == 0x40]
-    check(bool(cr) and cr[-1][3] == b"\x3f\x03", "last REG_CR write == 0x033F")
+    check(bool(cr) and cr[-1][3] == b"\x3f\x06", "last REG_CR write == 0x063F")
 
     print("[2] queues stage")
     rc, ops = run_stage("queues", tables)
