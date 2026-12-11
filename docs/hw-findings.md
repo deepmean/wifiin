@@ -46,3 +46,25 @@ poweron (8 条 masked write)
    导致硬件把描述符当负载；`QSEL_SHT=8`（不是 16）。
 2. WinUSB 句柄以 `FILE_FLAG_OVERLAPPED` 打开，**所有** control/bulk 调用必须传
    `OVERLAPPED`，否则出现"每次写 1 秒 / 无界等待"。
+
+## 6. 固件与射频使能（第 2/3 轮）
+
+- 固件镜像前 **32 字节是厂商头**，必须跳过（`rtl8188e_hal_init.c:658 pFirmwareBuf + 32`）。
+- 固件校验标志是 **`FWDL_ChkSum_rpt = BIT(2)`**（不是 BIT(6)）。正确下载后
+  `MCUFWDL = 0x00030004`。
+- 射频使能序列（`PHY_BBConfig8188E`）——此前完全缺失：
+  ```
+  FUNC_EN(0x0002) |= BIT13 | BIT0 | BIT1
+  RF_CTRL(0x001F)  = 0x07            // RF_EN|RF_RSTB|RF_SDMRSTB
+  write8(0x0002, 0x0F)               // USBA|USBD|BB_GLB_RSTn|BBRSTB
+  ```
+- MAC 状态机（`_InitRxSetting` / `_InitRetryFunction` / `_InitInterrupt`）：
+  ```
+  REG_MACID(0x0610)=0x87654321, 0x0700=0x87654321
+  FWHW_TXQ_CTRL(0x0420) |= BIT7, ACKTO(0x0640)=0x40
+  HISR(0x00B4)=0xFFFFFFFF, HIMR/HIMRE=0
+  USB_SPECIAL_OPTION(0xFE55) |= BIT4
+  REG_HMETFR(0x01CC)=0x0F     <-- 之前误写成 0x0020
+  ```
+- 已将上述全链路移植进 C：`wifiin bringup <tables> <fw> <ch>` / `wifiin tx <ch>`，
+  云端 x64+ARM64 编译通过。
