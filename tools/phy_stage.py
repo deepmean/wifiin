@@ -55,7 +55,7 @@ def health(dev, tag):
 
 def replay(dev, path, kind):
     data = Path(path).read_bytes()
-    if kind == "pwr":
+    if kind in ("pwr", "pwrseq"):
         for i in range(len(data) // 20):
             base, off, msk, val, cmd = struct.unpack_from("<5I", data, i * 20)
             if cmd != 0x01:
