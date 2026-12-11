@@ -8,24 +8,18 @@ if (NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# --- libusb: use system package if provided, else fetch into build tree ---
-find_package(PkgConfig QUIET)
+# --- libusb: pass -DLIBUSB_INCLUDE_DIR=... -DLIBUSB_LIBRARY=... (see CI) ---
 find_path(LIBUSB_INCLUDE_DIR libusb.h PATH_SUFFIXES libusb-1.0)
 find_library(LIBUSB_LIBRARY NAMES libusb-1.0 usb-1.0)
 
 if (NOT LIBUSB_INCLUDE_DIR OR NOT LIBUSB_LIBRARY)
-  message(STATUS "libusb not found, fetching source")
-  include(FetchContent)
-  set(LIBUSB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-  set(LIBUSB_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
-  set(LIBUSB_BUILD_TESTING  OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(libusb
-    GIT_REPOSITORY https://github.com/libusb/libusb.git
-    GIT_TAG        v1.0.27)
-  FetchContent_MakeAvailable(libusb)
-  set(LIBUSB_INCLUDE_DIR ${libusb_SOURCE_DIR}/libusb)
-  set(LIBUSB_LIBRARY usb-1.0)
+  message(FATAL_ERROR
+    "libusb not found. Build it first and pass:\n"
+    "  -DLIBUSB_INCLUDE_DIR=<libusb>/libusb\n"
+    "  -DLIBUSB_LIBRARY=<libusb>/build/src/Release/usb-1.0.lib")
 endif()
+message(STATUS "libusb include: ${LIBUSB_INCLUDE_DIR}")
+message(STATUS "libusb library: ${LIBUSB_LIBRARY}")
 
 add_executable(wifiin
   src/main.c
@@ -44,4 +38,3 @@ if (MSVC)
   target_compile_options(wifiin PRIVATE /W3 /O2)
   target_compile_definitions(wifiin PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
-

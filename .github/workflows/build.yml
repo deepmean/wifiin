@@ -17,8 +17,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build libusb (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v1.0.27 https://github.com/libusb/libusb.git deps/libusb
+          cmake -S deps/libusb -B deps/libusb/build -A ${{ matrix.arch }} `
+            -DLIBUSB_BUILD_EXAMPLES=OFF -DLIBUSB_BUILD_TESTS=OFF
+          cmake --build deps/libusb/build --config Release --parallel
+          Get-ChildItem -Recurse deps/libusb/build -File |
+            Where-Object { $_.Name -match '^(usb-1\.0|libusb-1\.0)\.(lib|dll)$' } |
+            Select-Object FullName | Format-Table -AutoSize
+
       - name: Configure
-        run: cmake -S . -B build -A ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release
+        shell: pwsh
+        run: |
+          $inc = (Resolve-Path deps/libusb/libusb).Path
+          $lib = (Get-ChildItem -Recurse deps/libusb/build -Filter 'usb-1.0.lib' |
+                  Where-Object { $_.FullName -match 'Release' } | Select-Object -First 1).FullName
+          if (-not $lib) { throw "usb-1.0.lib not produced" }
+          cmake -S . -B build -A ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release `
+            -DLIBUSB_INCLUDE_DIR="$inc" -DLIBUSB_LIBRARY="$lib"
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -26,7 +44,8 @@ jobs:
       - name: Locate binaries
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse build -Include wifiin.exe,usb-1.0.dll,libusb-1.0.dll |
+          Get-ChildItem -Recurse build -File |
+            Where-Object { $_.Name -in @('wifiin.exe','usb-1.0.dll','libusb-1.0.dll') } |
             Select-Object FullName,Length | Format-Table -AutoSize
 
       - name: Package
@@ -34,10 +53,12 @@ jobs:
         run: |
           $dst = "dist/${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          Get-ChildItem -Recurse build -Include wifiin.exe,usb-1.0.dll,libusb-1.0.dll |
+          Get-ChildItem -Recurse build -File |
+            Where-Object { $_.Name -in @('wifiin.exe','usb-1.0.dll','libusb-1.0.dll') } |
             ForEach-Object { Copy-Item $_.FullName $dst -Force }
           Copy-Item driver/wifiin-winusb.inf $dst -Force
           Copy-Item driver/install.ps1 $dst -Force
+          Get-ChildItem $dst | Select-Object Name,Length | Format-Table -AutoSize
           Compress-Archive -Path "$dst/*" -DestinationPath "wifiin-${{ matrix.arch }}.zip" -Force
 
       - uses: actions/upload-artifact@v4
@@ -45,4 +66,3 @@ jobs:
           name: wifiin-${{ matrix.arch }}
           path: wifiin-${{ matrix.arch }}.zip
           if-no-files-found: error
-
